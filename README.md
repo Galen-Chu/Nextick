@@ -105,7 +105,9 @@ gcloud config set project $PROJECT
 - **重跑腳本**：`deploy_service.sh`、`deploy_jobs.sh` 可重跑（會更新；服務的環境變數採合併，已設的 Client ID 會保留，
   也可用第 4 個參數直接帶入）；`scheduler.sh` 的排程已存在時會報錯，
   改用 `gcloud scheduler jobs update http nextick-intraday …` 或先刪除再建。
-- **`--source` 建置權限不足**：確認 Compute Engine 預設服務帳戶仍有專案編輯者權限（個人帳號建立的專案預設會有）。
+- **`--source` 建置 PERMISSION_DENIED（default service account is missing required IAM permissions）**：
+  新專案的 Compute Engine 預設服務帳戶沒有編輯者角色。`deploy_service.sh` 會自動授予 `roles/run.builder`（建置）
+  與 `roles/datastore.user`（執行期讀寫 Firestore），首次授權後等 120 秒再部署；若仍失敗，等幾分鐘重跑即可。
 - **登入出現 access_denied**：發布狀態為 Testing 時，該 email 必須在 Audience 的測試使用者名單內。
 - **登入後 403**：email 不在 `NEXTICK_ALLOWED_EMAILS`。多個 email 含逗號，要用 gcloud 的 `^;^` 自訂分隔語法：
   `gcloud run services update nextick --region $REGION --update-env-vars "^;^NEXTICK_ALLOWED_EMAILS=a@x.com,b@y.com"`。

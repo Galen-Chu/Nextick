@@ -15,6 +15,25 @@ gcloud services enable run.googleapis.com cloudbuild.googleapis.com \
   artifactregistry.googleapis.com firestore.googleapis.com cloudscheduler.googleapis.com \
   --project "$PROJECT"
 
+echo "→ 授予 Compute Engine 預設服務帳戶建置與 Firestore 權限…"
+# 新專案的預設服務帳戶不再自動有「編輯者」角色：
+#   roles/run.builder   ：--source 建置用（官方：run/docs/deploying-source-code）
+#   roles/datastore.user：服務與 Job 執行期讀寫 Firestore（兩者都以此帳戶執行）
+PROJECT_NUMBER=$(gcloud projects describe "$PROJECT" --format 'value(projectNumber)')
+COMPUTE_SA="${PROJECT_NUMBER}-compute@developer.gserviceaccount.com"
+NEW_GRANT=0
+for ROLE in roles/run.builder roles/datastore.user; do
+  if gcloud projects get-iam-policy "$PROJECT" --flatten 'bindings[].members'       --filter "bindings.role=$ROLE AND bindings.members=serviceAccount:$COMPUTE_SA"       --format 'value(bindings.role)' | grep -q .; then
+    echo "  $ROLE 已存在"
+  else
+    gcloud projects add-iam-policy-binding "$PROJECT"       --member "serviceAccount:$COMPUTE_SA" --role "$ROLE" --condition None >/dev/null
+    echo "  已授予 $ROLE"; NEW_GRANT=1
+  fi
+done
+if [ "$NEW_GRANT" = 1 ]; then
+  echo "  權限生效需數分鐘（官方說明），等待 120 秒…"; sleep 120
+fi
+
 echo "→ 建立 Firestore（Native mode，$REGION；已存在則略過）…"
 gcloud firestore databases create --location "$REGION" --project "$PROJECT" 2>/dev/null \
   || echo "  已存在或另建於其他區域，略過"
