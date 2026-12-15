@@ -19,6 +19,11 @@ echo "→ 建立 Firestore（Native mode，$REGION；已存在則略過）…"
 gcloud firestore databases create --location "$REGION" --project "$PROJECT" 2>/dev/null \
   || echo "  已存在或另建於其他區域，略過"
 
+# 環境變數以 ; 分隔（gcloud 的 ^;^ 自訂分隔語法）：多個 email 含逗號，預設逗號分隔會拆壞。
+# 用 --update-env-vars（合併）而非 --set-env-vars（整組取代）：重跑時沒傳 CLIENT_ID 也不會清掉已設定的值。
+ENV_VARS="^;^NEXTICK_GCP_PROJECT=$PROJECT;NEXTICK_STORAGE=firestore;NEXTICK_AUTH_MODE=google;NEXTICK_ALLOWED_EMAILS=$EMAILS"
+if [ -n "$CLIENT_ID" ]; then ENV_VARS="$ENV_VARS;NEXTICK_GOOGLE_CLIENT_ID=$CLIENT_ID"; fi
+
 echo "→ 建置映像並部署 nextick 服務（$REGION）…"
 gcloud run deploy nextick \
   --source . \
@@ -30,7 +35,7 @@ gcloud run deploy nextick \
   --concurrency 40 \
   --timeout 60s \
   --allow-unauthenticated \
-  --set-env-vars "NEXTICK_GCP_PROJECT=$PROJECT,NEXTICK_STORAGE=firestore,NEXTICK_AUTH_MODE=google,NEXTICK_ALLOWED_EMAILS=$EMAILS,NEXTICK_GOOGLE_CLIENT_ID=$CLIENT_ID"
+  --update-env-vars "$ENV_VARS"
 
 echo
 echo "✓ 服務 URL："
@@ -39,5 +44,5 @@ gcloud run services describe nextick --region "$REGION" --project "$PROJECT" \
 echo
 echo "提醒：/api/* 由應用層 Google 登入＋email 允許清單保護（NFR-04）。"
 echo "如要改用 IAM 限制（不加 --allow-unauthenticated），需另為使用者授 run.invoker。"
-echo "補 Client ID：gcloud run services update nextick --region $REGION \\"
-echo "  --set-env-vars NEXTICK_GOOGLE_CLIENT_ID=<ID>,NEXTICK_ALLOWED_EMAILS=$EMAILS,NEXTICK_GCP_PROJECT=$PROJECT,NEXTICK_STORAGE=firestore,NEXTICK_AUTH_MODE=google"
+echo "補 Client ID（見 README 部署步驟 2–3）：gcloud run services update nextick --region $REGION \\"
+echo "  --update-env-vars NEXTICK_GOOGLE_CLIENT_ID=<ID>"
