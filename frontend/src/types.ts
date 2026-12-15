@@ -89,3 +89,9 @@ export interface SystemStatus {
   latest_slot?: string;
   runs: RunRec[];
 }
+
+export interface AppConfig {
+  auth_mode: 'none' | 'google';
+  google_client_id?: string | null;
+  version?: string;
+}

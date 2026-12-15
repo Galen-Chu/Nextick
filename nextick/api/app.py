@@ -49,6 +49,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     async def health():
         return {"ok": True, "version": __version__, "storage": settings.storage_mode}
 
+    @app.get("/api/config")
+    async def config():
+        """公開端點：前端據此決定是否顯示 Google 登入（client ID 屬公開資訊）。"""
+        return {"auth_mode": settings.auth_mode,
+                "google_client_id": settings.google_client_id or None,
+                "version": __version__}
+
     @app.get("/api/latest", dependencies=[Depends(auth)])
     async def latest():
         doc = app.state.repo.get_latest()

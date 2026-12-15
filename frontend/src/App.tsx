@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { apiGet, clearToken, getToken, setToken, unauthorizedEvent } from './api';
-import type { Latest, SystemStatus, Watchlist } from './types';
+import type { AppConfig, Latest, SystemStatus, Watchlist } from './types';
 import { fmtDateTime } from './format';
 import Overview from './pages/Overview';
 import WatchlistPage from './pages/WatchlistPage';
@@ -15,6 +15,7 @@ export default function App() {
   const [watchlist, setWatchlist] = useState<Watchlist | null>(null);
   const [status, setStatus] = useState<SystemStatus | null>(null);
   const [needLogin, setNeedLogin] = useState(false);
+  const [config, setConfig] = useState<AppConfig | null>(null);
   const [loadedAt, setLoadedAt] = useState<Date | null>(null);
   const [themeFilter, setThemeFilter] = useState<string | null>(null);
   const loginRef = useRef<HTMLDivElement>(null);
@@ -51,9 +52,14 @@ export default function App() {
     return () => window.removeEventListener(unauthorizedEvent, on401);
   }, []);
 
-  // Google 登入（有設定 client ID 才會出現按鈕；本機開發 mode=none 不需要）
+  // 執行期設定（登入模式與 client ID 由後端 /api/config 提供，映像不需重建）
   useEffect(() => {
-    const clientId = import.meta.env.VITE_GOOGLE_CLIENT_ID as string | undefined;
+    apiGet<AppConfig>('/api/config').then(setConfig).catch(() => { /* 保留預設 */ });
+  }, []);
+
+  // Google 登入（google 模式且有 client ID 才會出現按鈕）
+  useEffect(() => {
+    const clientId = config?.google_client_id;
     if (!clientId || !window.google) return;
     window.google.accounts.id.initialize({
       client_id: clientId,
@@ -64,7 +70,7 @@ export default function App() {
       },
     });
     if (loginRef.current) window.google.accounts.id.renderButton(loginRef.current, {});
-  }, [refresh]);
+  }, [config, refresh]);
 
   const quotes = latest?.quotes ?? {};
   const ups = Object.values(quotes).filter((q) => (q.change_pct ?? 0) > 0).length;
@@ -98,7 +104,10 @@ export default function App() {
       </header>
 
       {needLogin && (
-        <div className="banner warn">需要登入：請使用允許清單內的 Google 帳號。</div>
+        <div className="banner warn">
+          需要登入：請使用允許清單內的 Google 帳號。
+          {config?.auth_mode === 'google' && !config.google_client_id && '（管理者尚未設定 Google Client ID）'}
+        </div>
       )}
       {latest?.empty && (
         <div className="banner info">{latest.reason ?? '尚無快照資料。'}</div>

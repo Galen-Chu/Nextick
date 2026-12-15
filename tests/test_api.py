@@ -27,6 +27,25 @@ class TestApi:
             r = c.get("/api/health")
         assert r.status_code == 200 and r.json()["ok"] is True
 
+    def test_config_public_and_reports_auth_mode(self, seeded):
+        app, _ = seeded
+        with TestClient(app) as c:
+            r = c.get("/api/config")
+        assert r.status_code == 200
+        assert r.json()["auth_mode"] == "none"
+
+    def test_config_public_even_in_google_mode(self, tmp_path, settings):
+        s = type(settings)(storage_mode="local", data_dir=tmp_path / "d",
+                           watchlist_path=settings.watchlist_path, gcp_project="",
+                           auth_mode="google", allowed_emails=("a@b.c",),
+                           google_client_id="xxx.apps.googleusercontent.com",
+                           mis_batch=40, mis_pause=1.0, mis_timeout=15, mis_retries=1)
+        app = create_app(s)
+        with TestClient(app) as c:
+            r = c.get("/api/config")
+        assert r.status_code == 200
+        assert r.json()["google_client_id"] == "xxx.apps.googleusercontent.com"
+
     def test_latest_shape_and_price_kind(self, seeded, watchlist):
         app, _ = seeded
         with TestClient(app) as c:
