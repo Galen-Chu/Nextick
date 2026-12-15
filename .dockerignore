@@ -1,0 +1,17 @@
+.venv
+.git
+.github
+data
+frontend/node_modules
+frontend/dist
+tests
+reference
+evidence
+tools
+docs
+*.md
+!README.md
+deploy
+gate1_reports
+__pycache__
+.pytest_cache

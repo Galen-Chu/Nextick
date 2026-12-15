@@ -1,0 +1,126 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { apiGet, clearToken, getToken, setToken, unauthorizedEvent } from './api';
+import type { Latest, SystemStatus, Watchlist } from './types';
+import { fmtDateTime } from './format';
+import Overview from './pages/Overview';
+import WatchlistPage from './pages/WatchlistPage';
+import SystemPage from './pages/SystemPage';
+
+type Tab = 'overview' | 'watchlist' | 'system';
+const POLL_MS = 60_000;
+
+export default function App() {
+  const [tab, setTab] = useState<Tab>('overview');
+  const [latest, setLatest] = useState<Latest | null>(null);
+  const [watchlist, setWatchlist] = useState<Watchlist | null>(null);
+  const [status, setStatus] = useState<SystemStatus | null>(null);
+  const [needLogin, setNeedLogin] = useState(false);
+  const [loadedAt, setLoadedAt] = useState<Date | null>(null);
+  const [themeFilter, setThemeFilter] = useState<string | null>(null);
+  const loginRef = useRef<HTMLDivElement>(null);
+
+  const refresh = useCallback(async () => {
+    try {
+      const [l, w, s] = await Promise.all([
+        apiGet<Latest>('/api/latest'),
+        apiGet<Watchlist>('/api/watchlist'),
+        apiGet<SystemStatus>('/api/system/status'),
+      ]);
+      setLatest(l);
+      setWatchlist(w);
+      setStatus(s);
+      setNeedLogin(false);
+      setLoadedAt(new Date());
+    } catch {
+      /* 401 已透過事件處理；其他錯誤保留上一筆畫面（fail-visible：顯示最後更新時間） */
+    }
+  }, []);
+
+  useEffect(() => {
+    refresh();
+    const timer = window.setInterval(refresh, POLL_MS);
+    return () => window.clearInterval(timer);
+  }, [refresh]);
+
+  useEffect(() => {
+    const on401 = () => {
+      setNeedLogin(true);
+      clearToken();
+    };
+    window.addEventListener(unauthorizedEvent, on401);
+    return () => window.removeEventListener(unauthorizedEvent, on401);
+  }, []);
+
+  // Google 登入（有設定 client ID 才會出現按鈕；本機開發 mode=none 不需要）
+  useEffect(() => {
+    const clientId = import.meta.env.VITE_GOOGLE_CLIENT_ID as string | undefined;
+    if (!clientId || !window.google) return;
+    window.google.accounts.id.initialize({
+      client_id: clientId,
+      callback: (r) => {
+        setToken(r.credential);
+        setNeedLogin(false);
+        refresh();
+      },
+    });
+    if (loginRef.current) window.google.accounts.id.renderButton(loginRef.current, {});
+  }, [refresh]);
+
+  const quotes = latest?.quotes ?? {};
+  const ups = Object.values(quotes).filter((q) => (q.change_pct ?? 0) > 0).length;
+  const downs = Object.values(quotes).filter((q) => (q.change_pct ?? 0) < 0).length;
+  const flats = Object.values(quotes).length - ups - downs;
+
+  return (
+    <div className="app">
+      <header className="header">
+        <div className="brand">
+          <span className="logo">次</span>
+          <div>
+            <h1>NexTick 次跳</h1>
+            <p className="sub">
+              台股盤中趨勢儀表板　·　最後更新 {fmtDateTime(latest?.generated_at)}　·　每 60 秒輪詢
+            </p>
+          </div>
+        </div>
+        <nav className="tabs">
+          <button className={tab === 'overview' ? 'on' : ''} onClick={() => setTab('overview')}>總覽</button>
+          <button className={tab === 'watchlist' ? 'on' : ''} onClick={() => setTab('watchlist')}>觀察清單</button>
+          <button className={tab === 'system' ? 'on' : ''} onClick={() => setTab('system')}>系統</button>
+        </nav>
+        <div className="header-right">
+          {getToken() && !needLogin ? (
+            <button className="ghost" onClick={() => { clearToken(); refresh(); }}>登出</button>
+          ) : (
+            <div ref={loginRef} />
+          )}
+        </div>
+      </header>
+
+      {needLogin && (
+        <div className="banner warn">需要登入：請使用允許清單內的 Google 帳號。</div>
+      )}
+      {latest?.empty && (
+        <div className="banner info">{latest.reason ?? '尚無快照資料。'}</div>
+      )}
+
+      <main>
+        {tab === 'overview' && (
+          <Overview latest={latest} watchlist={watchlist} ups={ups} downs={downs} flats={flats}
+            onPickTheme={(id) => { setThemeFilter(id); setTab('watchlist'); }} />
+        )}
+        {tab === 'watchlist' && (
+          <WatchlistPage latest={latest} watchlist={watchlist} themeFilter={themeFilter}
+            setThemeFilter={setThemeFilter} />
+        )}
+        {tab === 'system' && <SystemPage status={status} />}
+      </main>
+
+      <footer className="footer">
+        資料來源：證交所基本市況網站（MIS）。盤中多數標的為報價推估價，滑鼠看「類型」欄。
+        指標與模型結果僅供參考，<b>不構成投資建議</b>。
+        {loadedAt && <span>　頁面更新：{fmtDateTime(loadedAt.toISOString())}</span>}
+      </footer>
+    </div>
+  );
+}

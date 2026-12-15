@@ -1,0 +1,59 @@
+import type { SystemStatus } from '../types';
+import { fmtDateTime, kindLabel } from '../format';
+import type { PriceKind } from '../types';
+
+const statusBadge: Record<string, string> = {
+  ok: 'ok', skipped_closed: 'dim', blocked: 'warn',
+};
+
+function kindsText(kinds: Record<string, number> | undefined): string {
+  if (!kinds) return '—';
+  return Object.entries(kinds).map(([k, n]) => `${kindLabel(k as PriceKind)}×${n}`).join('　');
+}
+
+export default function SystemPage({ status }: { status: SystemStatus | null }) {
+  const runs = status?.runs ?? [];
+  const last = runs[0];
+  return (
+    <section>
+      <div className="stat-row">
+        <div className="stat"><div className="num sm">{last ? last.status : '—'}</div><div>最近一輪狀態</div></div>
+        <div className="stat"><div className="num sm">{last?.wall_secs != null ? `${last.wall_secs}s` : '—'}</div><div>一輪耗時（目標 ≤30s）</div></div>
+        <div className="stat"><div className="num sm">{last ? `${last.priced ?? 0}/${last.resolved ?? 0}` : '—'}</div><div>有價／解析檔數</div></div>
+        <div className="stat"><div className="num sm">{last?.mis_blocked ?? 0}</div><div>MIS 被擋次數</div></div>
+        <div className="stat wide">最新快照：{fmtDateTime(status?.latest_generated_at)}（{status?.latest_date ?? '—'} {status?.latest_slot ?? ''}）</div>
+      </div>
+
+      <h2 className="section-title">最近執行紀錄（system/runs）</h2>
+      <div className="table-wrap">
+        <table>
+          <thead>
+            <tr><th>開始時間</th><th>類型</th><th>狀態</th><th>耗時</th><th>檔數</th><th>price_kind 分布</th><th>被擋</th><th>盤中</th></tr>
+          </thead>
+          <tbody>
+            {runs.map((r) => (
+              <tr key={r.run_id}>
+                <td className="mono">{fmtDateTime(r.started_at)}</td>
+                <td>{r.kind}</td>
+                <td><span className={`tag ${statusBadge[r.status] ?? 'none'}`}>{r.status}</span></td>
+                <td className="mono">{r.wall_secs != null ? `${r.wall_secs}s` : '—'}</td>
+                <td className="mono">{r.priced ?? 0}/{r.resolved ?? 0}</td>
+                <td className="dim">{kindsText(r.price_kinds)}</td>
+                <td className="mono">{r.mis_blocked ?? 0}</td>
+                <td>{r.market_open ? '是' : '否'}</td>
+              </tr>
+            ))}
+            {runs.length === 0 && <tr><td colSpan={8} className="empty-row">尚無執行紀錄</td></tr>}
+          </tbody>
+        </table>
+      </div>
+
+      <div className="notes">
+        <p>· 盤中資料來源：證交所基本市況網站 MIS（唯一來源）。批次 40、間隔 1 秒、逾時 15 秒、重試 1 次；403/429 立即停止該輪並保留上一筆快照（顯示「延遲」）。</p>
+        <p>· 排程：Cloud Scheduler 於交易日 09:00–13:30 每 30 分鐘觸發一次（每日 10 次）；14:40 盤後作業屬階段 2。</p>
+        <p>· 警示的瀏覽器通知屬階段 2：通知只在頁面開啟時有效。</p>
+        <p>· 指標與模型結果僅供參考，不構成投資建議。</p>
+      </div>
+    </section>
+  );
+}
