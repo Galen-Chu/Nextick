@@ -1,0 +1,407 @@
+{
+  "version": "2026-12-09",
+  "note": "15 個題材歸為 4 個分類（收益防禦為核心，其餘為衛星）。代號已於 2026-12-09 盤中實測全部解析成功（101 檔）。名稱與上市/上櫃別由系統從 MIS 回應的 n、ex 欄位取得，不寫死。5371→3718、6806 已移除。",
+  "allocation_guideline": {
+    "core_target_pct": [
+      80,
+      90
+    ],
+    "satellite_target_pct": [
+      10,
+      20
+    ],
+    "lowest_weight_themes": [
+      "quantum",
+      "drones",
+      "biotech"
+    ]
+  },
+  "themes": [
+    {
+      "id": "high_dividend_etf",
+      "name": "高股息ETF",
+      "role": "core",
+      "driver": "配息現金流、除息月份錯開",
+      "codes": [
+        "0056",
+        "00878",
+        "00919",
+        "00713",
+        "00918"
+      ],
+      "category": "income_defensive"
+    },
+    {
+      "id": "defensive_financials",
+      "name": "防禦金融",
+      "role": "core",
+      "driver": "銀行利差、穩定配息",
+      "codes": [
+        "2886",
+        "2892",
+        "5880",
+        "2880",
+        "2884",
+        "2891",
+        "2882",
+        "2881"
+      ],
+      "category": "income_defensive"
+    },
+    {
+      "id": "telecom",
+      "name": "電信",
+      "role": "core",
+      "driver": "內需現金流、5G 與 ICT",
+      "codes": [
+        "2412",
+        "3045",
+        "4904"
+      ],
+      "category": "income_defensive"
+    },
+    {
+      "id": "consumer",
+      "name": "生活消費",
+      "role": "core",
+      "driver": "內需穩定、品牌通路",
+      "codes": [
+        "1216",
+        "2912",
+        "1227",
+        "5904",
+        "2727",
+        "9904",
+        "1476"
+      ],
+      "category": "income_defensive"
+    },
+    {
+      "id": "chips",
+      "name": "晶片",
+      "role": "satellite",
+      "driver": "AI 與先進製程、ASIC",
+      "codes": [
+        "2330",
+        "2454",
+        "2303",
+        "3034",
+        "2379",
+        "3661",
+        "3443",
+        "5269"
+      ],
+      "category": "semis_ai_hw"
+    },
+    {
+      "id": "packaging_test",
+      "name": "封裝測試",
+      "role": "satellite",
+      "driver": "先進封裝擴產、設備訂單",
+      "codes": [
+        "3711",
+        "6239",
+        "2449",
+        "3374",
+        "6147",
+        "3131",
+        "6187",
+        "3583"
+      ],
+      "category": "semis_ai_hw"
+    },
+    {
+      "id": "optical_cpo",
+      "name": "光通訊CPO",
+      "role": "satellite",
+      "driver": "800G→1.6T、CPO 導入",
+      "codes": [
+        "2330",
+        "3081",
+        "3363",
+        "3163",
+        "4979",
+        "3450",
+        "4977",
+        "6451",
+        "2345",
+        "3380"
+      ],
+      "category": "semis_ai_hw"
+    },
+    {
+      "id": "tech_brands",
+      "name": "科技品牌",
+      "role": "satellite",
+      "driver": "AI 伺服器、PC 換機",
+      "codes": [
+        "2357",
+        "2353",
+        "2376",
+        "2377",
+        "2382",
+        "3231",
+        "6669"
+      ],
+      "category": "semis_ai_hw"
+    },
+    {
+      "id": "cybersecurity",
+      "name": "資安網通",
+      "role": "satellite",
+      "driver": "資安事件、政府與金融標案",
+      "codes": [
+        "7765",
+        "6690",
+        "7823",
+        "3029",
+        "6112",
+        "6214",
+        "3704",
+        "6590"
+      ],
+      "category": "frontier_tech"
+    },
+    {
+      "id": "robotics",
+      "name": "機器人",
+      "role": "satellite",
+      "driver": "人形機器人量產、實體 AI",
+      "codes": [
+        "2049",
+        "4576",
+        "2233",
+        "3019",
+        "2464",
+        "4585",
+        "2308",
+        "1504"
+      ],
+      "category": "frontier_tech"
+    },
+    {
+      "id": "drones",
+      "name": "無人機",
+      "role": "satellite",
+      "driver": "國防預算、非紅供應鏈",
+      "codes": [
+        "8033",
+        "3718",
+        "2634",
+        "2645",
+        "2630",
+        "7402",
+        "4916",
+        "7642"
+      ],
+      "category": "frontier_tech"
+    },
+    {
+      "id": "quantum",
+      "name": "量子運算",
+      "role": "satellite",
+      "driver": "政策資金、國際大廠進展",
+      "codes": [
+        "2317",
+        "2382",
+        "2312",
+        "2324",
+        "2356",
+        "6829"
+      ],
+      "category": "frontier_tech"
+    },
+    {
+      "id": "energy_grid",
+      "name": "能源重電",
+      "role": "satellite",
+      "driver": "強韌電網、AI 資料中心用電",
+      "codes": [
+        "1519",
+        "1513",
+        "1503",
+        "1514",
+        "1605"
+      ],
+      "category": "energy_health"
+    },
+    {
+      "id": "biotech",
+      "name": "生技新藥",
+      "role": "satellite",
+      "driver": "藥證、授權、臨床",
+      "codes": [
+        "6446",
+        "6919",
+        "6712",
+        "4142",
+        "4174",
+        "4743"
+      ],
+      "category": "energy_health"
+    },
+    {
+      "id": "pharma_cdmo",
+      "name": "藥廠CDMO",
+      "role": "satellite",
+      "driver": "CDMO 訂單、學名藥上市",
+      "codes": [
+        "1795",
+        "6472",
+        "6589",
+        "4726",
+        "1789",
+        "4123"
+      ],
+      "category": "energy_health"
+    }
+  ],
+  "unique_codes": [
+    "0056",
+    "00878",
+    "00919",
+    "00713",
+    "00918",
+    "2886",
+    "2892",
+    "5880",
+    "2880",
+    "2884",
+    "2891",
+    "2882",
+    "2881",
+    "2412",
+    "3045",
+    "4904",
+    "2330",
+    "3081",
+    "3363",
+    "3163",
+    "4979",
+    "3450",
+    "4977",
+    "6451",
+    "2345",
+    "3380",
+    "2317",
+    "2382",
+    "2312",
+    "2324",
+    "2356",
+    "6829",
+    "7765",
+    "6690",
+    "7823",
+    "3029",
+    "6112",
+    "6214",
+    "3704",
+    "6590",
+    "2049",
+    "4576",
+    "2233",
+    "3019",
+    "2464",
+    "4585",
+    "2308",
+    "1504",
+    "8033",
+    "3718",
+    "2634",
+    "2645",
+    "2630",
+    "7402",
+    "4916",
+    "7642",
+    "2454",
+    "2303",
+    "3034",
+    "2379",
+    "3661",
+    "3443",
+    "5269",
+    "3711",
+    "6239",
+    "2449",
+    "3374",
+    "6147",
+    "3131",
+    "6187",
+    "3583",
+    "1519",
+    "1513",
+    "1503",
+    "1514",
+    "1605",
+    "6446",
+    "6919",
+    "6712",
+    "4142",
+    "4174",
+    "4743",
+    "1795",
+    "6472",
+    "6589",
+    "4726",
+    "1789",
+    "4123",
+    "1216",
+    "2912",
+    "1227",
+    "5904",
+    "2727",
+    "9904",
+    "1476",
+    "2357",
+    "2353",
+    "2376",
+    "2377",
+    "3231",
+    "6669"
+  ],
+  "categories": [
+    {
+      "id": "income_defensive",
+      "name": "收益防禦",
+      "role": "core",
+      "themes": [
+        "high_dividend_etf",
+        "defensive_financials",
+        "telecom",
+        "consumer"
+      ]
+    },
+    {
+      "id": "semis_ai_hw",
+      "name": "半導體與 AI 硬體",
+      "role": "satellite",
+      "themes": [
+        "chips",
+        "packaging_test",
+        "optical_cpo",
+        "tech_brands"
+      ]
+    },
+    {
+      "id": "frontier_tech",
+      "name": "前瞻科技",
+      "role": "satellite",
+      "themes": [
+        "cybersecurity",
+        "robotics",
+        "drones",
+        "quantum"
+      ]
+    },
+    {
+      "id": "energy_health",
+      "name": "能源與醫療",
+      "role": "satellite",
+      "themes": [
+        "energy_grid",
+        "biotech",
+        "pharma_cdmo"
+      ]
+    }
+  ]
+}

@@ -1,0 +1,405 @@
+# NexTick — 台股即時趨勢儀表板 規格
+
+版本：2026-12-09　狀態：關卡 1 已通過（早盤、尾盤前各一次 PASS），可進入階段 1（MVP）
+背景與決策脈絡見 SA 文件：https://claude.ai/artifact/3Vrui7p1s1LMXEFiWNWQqk （本規格與 SA 文件衝突時以本規格為準）
+
+本規格隨開發持續更新：每個階段驗收時，把新的決策、實測數據與地雷補進對應章節，並在 §13 變更紀錄加一行。
+給開發 Agent 的工作規則在 repo 根目錄的 `CLAUDE.md`。
+
+NexTick 是**獨立專案**（repo：[Galen-Chu/Nextick](https://github.com/Galen-Chu/Nextick)），獨立開發、部署與版本控管。它參考 [TASK-Schedule](https://github.com/Galen-Chu/TASK-Schedule) 的實作經驗，並可引用其程式碼，但兩者沒有執行期相依，規則見 §5.7。
+
+
+## 1. 專案摘要
+
+| 項目 | 內容 |
+| --- | --- |
+| 名稱 | NexTick（中文名「次跳」） |
+| 使用者 | 單一使用者（個人投資人兼開發者），以高股息 ETF 為核心、題材股為衛星 |
+| 核心價值 | 盤中每 30 分鐘看到 15 個題材、101 檔的價格、強弱、指標與警示；盤後看模型預測與評估 |
+| 題材分類 | 4 類：收益防禦（核心：高股息 ETF、金融、電信、生活消費）、半導體與 AI 硬體、前瞻科技、能源與醫療（後三類為衛星）；定義在 `config/watchlist.json` 的 `categories` |
+| 範圍外（第一版） | 下單、興櫃、期貨選擇權、多使用者、對外公開、行動 App |
+| 免責 | 指標與模型僅供參考，畫面需顯示「非投資建議」 |
+
+---
+
+## 2. 已定案決策
+
+| 決策 | 內容 |
+| --- | --- |
+| 預算 | 每月 0 元 |
+| 盤中資料 | 證交所基本市況網站 MIS（`getStockInfo`），**唯一盤中來源** |
+| 更新頻率 | 盤中 09:00–13:30 每 30 分鐘，一天 10 次 |
+| 盤後資料 | 證交所 OpenAPI、櫃買中心 OpenAPI（官方、免金鑰）；FinMind 免費額度僅作補充 |
+| 不使用 | Yahoo（從 Google 機房 IP 全部回 403/429）；Fugle／Shioaji（付費或需開戶，列為未來升級） |
+| 部署 | Google Cloud：Cloud Scheduler → Cloud Run Job（抓取）＋ Cloud Run 服務（API＋前端）＋ Firestore ＋ Cloud Storage |
+| 排程 | Cloud Scheduler（GitHub Actions cron 在 TASK-Schedule 實測延遲 2.5–7 小時，不可用於盤中） |
+| 專案關係 | 獨立 repo；參考並可引用 TASK-Schedule 程式碼（複製進本 repo，不跨 repo import，§5.7） |
+| 摘要 | Gemini，參考 TASK-Schedule `core/llm.py` 的做法（缺 key 自動退回樣板） |
+| 警示 | 瀏覽器通知（Notification API），不用外部推播服務 |
+| 後端 | Python 3.12 ＋ FastAPI |
+| 前端 | React ＋ TypeScript（Vite），由 Cloud Run 服務提供靜態檔 |
+| 圖表 | TradingView lightweight-charts（K 線）、ECharts（熱力圖、評估圖） |
+
+---
+
+## 3. 關卡 1 實測證據（2026-12-09，Google Cloud Shell）
+
+| 時間 | 時段 | 判定 | 取得價格 | 一輪耗時 | 每批耗時 | 資料落後中位數 | MIS 被擋 |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| 13:19 | 盤中（尾盤前） | PASS（1 批失敗後重試成功） | 101 / 101 | 9.8 秒 | 1.9 秒 | 78 秒 | 0 |
+| 09:38 | 盤中 | PASS | 101 / 101 | 8.6 秒 | 2.0 秒 | 53 秒 | 0 |
+| 09:34 | 盤中 | 單輪 PASS（解析步驟網路不穩） | 101 / 101 | 10.5 秒 | 3.0 秒 | 33 秒 | 0 |
+| 08:50 | 開盤前 | WARN（非盤中） | 100 / 100 | 3.3 秒 | 0.1 秒 | 12 秒 | 0 |
+
+**必須寫進設計的四個發現**
+
+1. **Yahoo 在雲端完全不可用**：200 次請求全部 403/429。雲端上沒有盤中備援，MIS 失敗時保留上一次快照並標示「延遲」。
+2. **盤中多數價格不是成交價**：有最新成交價（`z`）的只有 3 檔（09:38）到 13 檔（13:19），其餘 85–97 檔只能用買一賣一中間價或單邊報價。
+   → 系統必須保存「每檔最後一次真正的成交價」與「本次報價推估價」兩個欄位，畫面標示價格類型（§4.3）。
+3. **盤中回應慢 20–30 倍**：每批 0.1 秒 → 2–3 秒。維持批次 40、間隔 1 秒，一輪約 10 秒，遠低於上限 120 秒。
+4. **代號會失效**：5371 中光電已由 3718 中光電投控取代、6806 森崴能源已下市。系統每天盤後要用官方清單核對代號（§5.4）。
+
+---
+
+## 4. 資料來源契約
+
+### 4.1 MIS（盤中，唯一來源）
+
+參考實作：`reference/probe_gate1.py` 的 `Fetcher`、`mis_batch`、`parse_mis_item`、`resolve_exchanges`（含 17 個離線測試）。
+
+- **端點**：`GET https://mis.twse.com.tw/stock/api/getStockInfo.jsp`
+- **參數**：`ex_ch=tse_2330.tw|otc_3081.tw|…`（上市 `tse_`、上櫃 `otc_`，以 `|` 串接）、`json=1`、`delay=0`、`_=<毫秒時間戳>`
+- **前置**：先 GET `https://mis.twse.com.tw/stock/index.jsp` 取 cookie；請求帶 `Referer` 為該頁、一般瀏覽器 User-Agent
+- **節流參數**：批次 40、批次間隔 1 秒、逾時 15 秒、重試 1 次
+- **上市/上櫃判斷**：新代號第一次出現時，`tse_` 與 `otc_` 都問一次，以回應的 `ex` 欄位為準並存起來
+- **欄位對應**
+
+| MIS 欄位 | 意義 | NexTick 欄位 |
+| --- | --- | --- |
+| `c` / `n` / `ex` | 代號／名稱／市場別 | `code` / `name` / `market` |
+| `z` | 最近成交價（常為 `-`） | `last_trade_price`（有值才更新） |
+| `pz` | 前一筆成交價（開盤前試撮也會出現） | 備用 |
+| `b` / `a` | 五檔買價／賣價（`_` 分隔，最佳價在第一個） | `bid1` / `ask1` |
+| `y` | 昨收 | `prev_close` |
+| `v` | 累計成交量（張） | `cum_volume_lots` |
+| `o` / `h` / `l` | 開／高／低 | `open` / `high` / `low` |
+| `tlong`（毫秒）或 `d`＋`t` | 資料時間 | `data_time` |
+
+### 4.2 交易日判斷
+
+不另外呼叫休市日 API。Job 啟動後第一批 MIS 回應中，多數標的的 `d`（YYYYMMDD）不等於今天 → 判定休市，記錄後直接結束。
+
+### 4.3 價格規則（重要）
+
+依序取第一個有值者，並記錄 `price_kind`：
+
+| 順序 | 來源 | `price_kind` | 畫面標示 |
+| --- | --- | --- | --- |
+| 1 | `z` | `last` | 成交價 |
+| 2 | `pz` | `prev_trade` | 前一筆成交 |
+| 3 | `b`、`a` 第一檔中間值 | `mid_quote` | 報價推估 |
+| 4 | 只有一邊報價 | `one_side_quote` | 報價推估 |
+| 5 | 盤中都沒有 → 沿用上一次快照 | `stale` | 延遲（顯示資料時間） |
+| 盤後 | 官方收盤價覆蓋當日最後一筆 | `official_close` | 收盤價 |
+
+- `last_trade_price` 只在 `z` 有值時更新，跨快照保留（存於 `latest/current`）。
+- 漲跌幅以「顯示價格」對 `y` 計算，並一律帶 `price_kind`。
+
+### 4.4 盤後來源
+
+| 來源 | 端點 | 用途 |
+| --- | --- | --- |
+| 證交所 OpenAPI | `https://openapi.twse.com.tw/v1/exchangeReport/STOCK_DAY_ALL`（實測 1,396 筆） | 上市每日收盤、代號核對 |
+| 櫃買 OpenAPI | `https://www.tpex.org.tw/openapi/v1/tpex_mainboard_quotes`（實測 1,023 筆） | 上櫃每日收盤、代號核對 |
+| 證交所 OpenAPI 其他 | 見 `https://openapi.twse.com.tw/v1/swagger.json`（股利、月營收、公司資料等） | 基本面（階段 3） |
+| TASK-Schedule 可引用的實作 | `core/data/twse_history.py`（大盤、32 類股、龍頭股）、`core/data/fetchers.py`（融資融券、三大法人、期貨未平倉、市場廣度） | 大盤與籌碼面板（依 §5.7 複製後改寫） |
+
+上市代號欄位為 `Code`，上櫃為 `SecuritiesCompanyCode`（參考實作 `check_eod` 已處理）。
+
+### 4.5 不使用的來源
+
+- Yahoo（TASK-Schedule `core/data/fetchers.py` 的 `fetch_yahoo_*`）：雲端被擋，**不要引用進 NexTick 的雲端排程路徑**。
+
+---
+
+## 5. 系統設計
+
+### 5.1 架構
+
+```
+Cloud Scheduler ──(09:00–13:30 每 30 分)──▶ Cloud Run Job: snapshot ──▶ MIS
+                └─(14:40)──────────────────▶ Cloud Run Job: eod ──────▶ 證交所／櫃買 OpenAPI、Gemini
+                                                    │
+                                                    ▼
+                                    Firestore（快照、最新狀態、指標、警示、預測）
+                                    Cloud Storage（日 K 歷史 JSON）
+                                                    │
+                                                    ▼
+                         Cloud Run 服務：FastAPI（/api/*）＋ 前端靜態檔
+                                                    │
+                                                    ▼
+                         瀏覽器：每 60 秒輪詢；觸發警示時以 Notification API 通知
+```
+
+### 5.2 目錄結構（Nextick repo 根目錄）
+
+```
+Nextick/
+├── README.md                     # 專案說明（開發中由 Agent 擴充）
+├── LICENSE                       # MIT
+├── CLAUDE.md                     # 給開發 Agent 的工作規則
+├── AGENTS.md                     # Agent 統一入口（與 CLAUDE.md 對應維護）
+├── NexTick_Spec.md               # 本規格（持續更新）
+├── docs/                         # PLAN.md（時程規劃）
+├── config/
+│   └── watchlist.json            # 4 分類、15 題材、101 檔
+├── reference/                    # 關卡 1 實測腳本（參考實作，勿直接部署）
+├── evidence/                     # 實測證據
+├── tools/                        # verify_kit.py
+├── nextick/
+│   ├── adapters/                 # base.py（Adapter 介面）、mis.py、twse_openapi.py、tpex_openapi.py
+│   ├── domain/                   # models.py、pricing.py（§4.3）、indicators.py、alerts.py、themes.py
+│   ├── storage/                  # firestore_repo.py、gcs_archive.py
+│   ├── jobs/                     # snapshot_job.py、eod_job.py
+│   ├── api/                      # FastAPI app 與路由
+│   ├── vendor/task_schedule/     # 從 TASK-Schedule 複製的程式碼（§5.7）
+│   └── settings.py
+├── frontend/                     # React + TS（Vite）
+├── tests/
+├── Dockerfile                    # python:3.12-slim，只裝 NexTick 需要的套件
+└── deploy/                       # deploy_service.sh、deploy_jobs.sh、scheduler.sh、budget.md
+```
+
+### 5.3 Firestore 資料模型（以寫入次數最少為原則）
+
+| 集合／文件 | 內容 | 寫入頻率 |
+| --- | --- | --- |
+| `snapshots/{YYYYMMDD}/slots/{HHMM}` | 一個文件裝該時點全部 101 檔（約 20 KB） | 每日 10 次 |
+| `latest/current` | 最新顯示價、`price_kind`、`last_trade_price`、資料時間、題材強弱 | 每日 10 次 |
+| `securities/{code}` | 名稱、市場別、所屬題材、`active`、最後出現日 | 有變動才寫 |
+| `themes/{id}` | 名稱、角色（core/satellite）、成員、目標比重 | 使用者編輯時 |
+| `indicators/{YYYYMMDD}` | 當日全部標的的日線指標（一個文件） | 每日 1 次 |
+| `alert_rules/{id}`、`alert_events/{YYYYMMDD}` | 警示規則與觸發紀錄 | 低 |
+| `predictions/{YYYYMMDD}`、`evaluations/{model}` | 模型預測與滾動評估（階段 3） | 每日 1 次 |
+| `system/runs/{run_id}` | 每次 Job 的耗時、成功檔數、錯誤、price_kind 分布 | 每日約 11 次 |
+
+- 日 K 歷史放 Cloud Storage：`bars/daily/{code}.json`（每日盤後追加）。
+- 估計每日寫入 < 100 次、讀取 < 2,000 次（前端每 60 秒讀 `latest/current` 一次），遠低於免費額度。
+
+### 5.4 Job 行為
+
+**snapshot_job（盤中，每 30 分鐘）**
+1. 判斷交易日（§4.2），休市直接結束。
+2. 讀 `securities`，以 MIS 批次抓取；新代號先解析市場別。
+3. 依 §4.3 計算顯示價；更新 `last_trade_price`。
+4. 計算題材強弱（成員顯示價漲跌幅等權平均）與警示，寫入 Firestore。
+5. 寫 `system/runs`。任一批 403/429 → 停止本輪、`status=blocked`、保留上一筆快照。
+6. 一輪目標 ≤ 30 秒，逾時上限 10 分鐘。
+
+**eod_job（14:40）**
+1. 抓證交所、櫃買 OpenAPI 收盤價，覆蓋當日最後一筆（`official_close`），追加日 K 到 GCS。
+2. 代號核對：觀察清單中不在兩份清單的代號 → `securities.active=false`，並在系統頁提示使用者（不要自動替換代號）。
+3. 以 `nextick/vendor/task_schedule/indicators.py`（自 TASK-Schedule 複製）計算日線指標，新增 RSI(14)。
+4. 階段 3 起：模型推論、滾動評估、Gemini 題材摘要（缺 key 退回樣板）。
+
+### 5.5 API（FastAPI）
+
+| 方法與路徑 | 用途 |
+| --- | --- |
+| `GET /api/latest` | 最新快照（含 `price_kind`、資料時間、題材強弱） |
+| `GET /api/themes`、`GET /api/themes/{id}` | 題材與成員 |
+| `GET /api/securities/{code}/bars?interval=30m\|1d` | 30 分 K（由快照組成）、日 K |
+| `GET /api/securities/{code}/indicators` | 指標序列 |
+| `GET/POST/PUT/DELETE /api/alerts/rules` | 警示規則 |
+| `GET /api/alerts/events?since=` | 觸發紀錄（前端輪詢後發瀏覽器通知） |
+| `GET /api/predictions/latest`、`GET /api/evaluation` | 階段 3 |
+| `GET /api/system/status` | 最近幾次 Job 狀態 |
+
+**登入**：Google 登入（Google Identity Services ID token），後端驗證 email 在允許清單（環境變數）。
+
+### 5.6 前端頁面
+
+1. **總覽**：15 題材熱力圖，依 4 個分類分區（`config/watchlist.json` 的 `categories`）、大盤狀態、最後更新時間。
+2. **觀察清單**：表格（代號、名稱、顯示價＋價格類型標籤、漲跌幅、累計量、資料時間），可依題材篩選與排序。
+3. **個股頁**：30 分 K＋日 K（lightweight-charts）、MA／KD／MACD／RSI、基本面（階段 3）。
+4. **警示**：規則管理（價格、漲跌幅、指標交叉）；開啟頁面時每 60 秒輪詢，觸發時跳瀏覽器通知。
+5. **模型評估**（階段 3）：命中率、與基準比較、預測 vs 實際圖；未優於基準時標「信心不足」。
+6. **系統狀態**：最近 Job、成功檔數、price_kind 分布、被擋次數、資料延遲。
+
+瀏覽器通知只在頁面開著時有效（背景推播需外部推播服務，不在範圍內），畫面上要說明這點。
+
+---
+
+### 5.7 引用 TASK-Schedule 程式碼的規則
+
+NexTick 與 TASK-Schedule 是兩個獨立專案：各自的 repo、部署、GCP 資源與版本，**沒有執行期相依**。
+TASK-Schedule 同樣是 MIT 授權、同一作者，可以引用其程式碼，但一律用「複製」而不是「連結」：
+
+- **不跨 repo import**：不用 git submodule、不把 TASK-Schedule 當 pip 套件安裝、不在部署時抓取它的檔案。
+- **複製到 `nextick/vendor/task_schedule/`**：每個檔案開頭註明來源路徑、來源 commit SHA、複製日期與 MIT 授權。
+  並在 `nextick/vendor/task_schedule/README.md` 列出清單，複製後可以自由改寫。
+- **以測試釘住行為**：複製的指標函式要有固定資料的對照測試，確保和來源版本結果一致；之後若刻意改寫，要更新測試並記入 §13。
+- **建議引用清單**（只取需要的部分）：
+
+| 來源（TASK-Schedule） | 引用內容 | 注意 |
+| --- | --- | --- |
+| `Investigation_Intelligence/indicators.py` | SMA、EMA、MACD、KD、趨勢投票、KD 時機、量比（純函式，台灣券商慣例參數） | 整檔複製，常數不改 |
+| `core/data/twse_history.py` | 證交所免金鑰端點與解析方式（大盤、32 類股、龍頭股） | 改寫成 NexTick 的 Adapter，儲存改 Firestore／GCS |
+| `core/data/fetchers.py` | 融資融券、三大法人、期貨未平倉、市場廣度 | 不要引用 Yahoo 相關函式 |
+| `core/llm.py` | Gemini 呼叫與缺 key 退回樣板的做法 | 只取需要的部分 |
+| `Investigation_Intelligence/analysis.py` | `backtest_summary` 自我回測 | 作為模型評估的起點 |
+| `CLAUDE.md` | fail-visible 原則、資料源地雷紀錄的寫法 | 參考，不複製 |
+
+---
+
+## 6. 指標與模型
+
+- **引用**（自 TASK-Schedule `Investigation_Intelligence/indicators.py` 複製，§5.7）： `sma`、`ema`、`macd`、`kd`、`analyze`、`trend_at`、`kd_timing`、
+  `entry_verdict`、`volume_ratio`（台灣券商慣例參數，勿更改常數）。
+- **新增**：RSI(14)；量能異常（某時點累計量 ÷ 過去 20 個交易日同時點平均，≥ 2 倍警示，需累積 20 天後才啟用）；題材強弱。
+- **VWAP 第一版不做**：MIS 快照沒有可靠的累計成交金額。
+- **模型（階段 3）**：先以 TASK-Schedule 的規則模型（六票趨勢 × KD 時機）當基準模型上線；之後再評估 LightGBM（須確認 Cloud Run Job 記憶體與耗時仍在免費額度）。
+- **評估**：walk-forward、禁止使用未來資料；與「明天同今天方向」「永遠猜上漲」兩個基準比較；顯示近 20／60 日命中率。
+
+---
+
+## 7. 免費額度與成本防護
+
+| 服務 | 免費額度（官方頁面，2026-12） | NexTick 用量 |
+| --- | --- | --- |
+| Cloud Scheduler | 每個帳單帳戶 3 個工作 | 2 個 |
+| Cloud Run | 每月 200 萬次請求；CPU／記憶體有免費秒數 | 低 |
+| Firestore | 1 GiB、每日讀 5 萬、寫 2 萬（每專案 1 個免費資料庫） | 每日寫 < 100、讀 < 2,000 |
+| Cloud Storage | 小量免費（區域限制以官方為準） | 日 K JSON，數 MB |
+
+- 部署前：連結帳單帳戶、設定 **1 元預算告警**（寫在 `deploy/budget.md`）。
+- Cloud Run 服務最小執行個體數 = 0；Job 不常駐。
+- 區域預設 `asia-east1`，上線前到帳單頁確認免費額度適用（待決事項）。
+
+---
+
+## 8. Cloud Scheduler 設定
+
+| 工作 | cron（時區 Asia/Taipei） | 目標 |
+| --- | --- | --- |
+| `nextick-intraday` | `0,30 9-13 * * 1-5`（09:00 到 13:30，共 10 次） | Cloud Run Job `nextick-snapshot` |
+| `nextick-eod` | `40 14 * * 1-5` | Cloud Run Job `nextick-eod` |
+
+國定假日由 Job 自行判斷休市（§4.2），不需維護假日表。
+
+---
+
+## 9. 開發階段與驗收
+
+### 階段 0：準備（已完成大部分）
+- [x] 關卡 1：MIS 從 Google 機房 IP 盤中可用
+- [x] 觀察清單 101 檔代號核對
+- [ ] 建立 GCP 專案、連結帳單、預算告警（需使用者操作）
+
+### 階段 1：MVP（預估 1–2 週）
+範圍：MIS Adapter、snapshot_job、Firestore、`/api/latest`、觀察清單頁、總覽熱力圖、系統狀態頁、部署腳本。
+驗收：
+- 連續 2 個交易日，每日 10 次快照至少成功 9 次（`system/runs` 可查）。
+- 每輪 ≤ 30 秒；0 次 403/429。
+- 畫面每檔都顯示 `price_kind` 與資料時間；MIS 失敗時顯示「延遲」而非空白或假值。
+- 離線測試（以參考實作的 mock 模式為範本）全部通過。
+- 帳單頁確認當月費用 0。
+
+### 階段 2：指標與警示（預估 2 週）
+範圍：eod_job（官方收盤覆蓋、日 K、代號核對、日線指標＋RSI）、個股頁、警示規則與瀏覽器通知、題材熱力圖完整版。
+驗收：
+- 指標與 TASK-Schedule 同版本 `indicators.py` 的計算結果一致（以固定資料的對照測試驗證）。
+- 盤後代號核對能把失效代號標成 inactive 並在系統頁提示。
+- 設定一條價格警示，盤中觸發後 60 秒內收到瀏覽器通知。
+
+### 階段 3：模型與報告（預估 3 週，工時待程式碼熟悉後重估）
+範圍：基準模型預測、walk-forward 評估面板、基本面（股利、月營收）、連結 TASK-Schedule 台股日報、Gemini 題材摘要。
+**關卡 3**：模型命中率未顯著優於基準時，預測只出現在評估頁，不上主畫面。
+
+### 階段 4：優化（持續）
+策略回測、效能調校、量能異常（累積 20 天後啟用）。
+
+---
+
+## 10. 地雷（2026-12-09 實測與 TASK-Schedule 教訓）
+
+1. **MIS 是網頁內部介面，不是正式 API**：格式可能變動。所有解析集中在 `adapters/mis.py`，要有以真實回應存檔的契約測試；解析失敗時系統頁要亮紅燈。
+2. **資料中心 IP 節流**：TASK-Schedule 的 CI 盤中慢 8–10 倍；NexTick 實測盤中慢 20–30 倍。不要縮短間隔或加大並行。
+3. **`z` 常為 `-`**：見 §4.3，不可把報價推估價當成交價顯示。
+4. **代號異動**：股份轉換（5371→3718）、下市（6806）都發生過；不要寫死名稱，名稱取自 MIS `n`。
+5. **GitHub Actions cron 不準時**：不要用來跑盤中任務。
+6. **Firestore 免費額度每日於太平洋時間午夜重置**，不是台北午夜。
+7. **引用的程式碼不會自動同步**：TASK-Schedule 之後修正的 bug 不會自動進到 NexTick；引用時記下來源 commit，需要時手動比對更新（§5.7）。
+
+---
+
+## 11. 待使用者決定（遇到時先問）
+
+1. GCP 專案 ID、區域（預設 `asia-east1`），以及帳單與預算告警設定。
+2. 允許登入的 Google 帳號 email。
+3. 各題材目標比重（`config/watchlist.json` 只有核心 80–90%、衛星 10–20% 的總原則）。
+4. NexTick 名稱在 GitHub、npm、PyPI 的可用性與商標查核（若要發佈套件才需要）。
+
+---
+
+## 12. 參考檔案
+
+| 檔案 | 說明 |
+| --- | --- |
+| `README.md`、`LICENSE` | 專案說明（開發中擴充）、MIT 授權 |
+| `CLAUDE.md`、`AGENTS.md` | 給開發 Agent 的工作規則與閱讀順序；AGENTS.md 是統一入口，兩檔對應維護 |
+| `docs/PLAN.md` | 開發時程評估與規劃（2026-12-15） |
+| `config/watchlist.json` | 4 分類、15 題材、101 檔，含角色與驅動因子 |
+| `reference/probe_gate1.py` | 關卡 1 實測腳本：MIS 擷取、市場別解析、價格規則、盤後清單核對、判定邏輯 |
+| `reference/test_probe_gate1.py` | 17 個離線測試，可作為 Adapter 測試範本 |
+| `evidence/gate1_results.json` | 關卡 1 五次實測的摘要數據 |
+| `reference/README.md`、`Dockerfile`、`deploy_job.sh` | 實測腳本的 Cloud Shell／Cloud Run Job 執行說明（Cloud Shell 已實測；Cloud Run Job 部署腳本未實測） |
+| `tools/verify_kit.py` | 檢查開發包的一致性並執行參考測試 |
+| SA 文件 | https://claude.ai/artifact/3Vrui7p1s1LMXEFiWNWQqk （背景與決策脈絡；需求已整併進本規格附錄 A、B，不另存離線副本，需要時從 Export 選單匯出） |
+
+---
+
+## 13. 變更紀錄
+
+| 日期 | 版本 | 變更 |
+| --- | --- | --- |
+| 2026-12-09 | 初版 | 由 SA 文件 v0.3 與關卡 1 實測結果整理；觀察清單 101 檔（5371→3718、移除 6806）；確定為獨立 repo（Galen-Chu/Nextick），引用 TASK-Schedule 程式碼的規則見 §5.7 |
+| 2026-12-15 | 文件更新 | 新增 AGENTS.md、docs/PLAN.md（時程規劃）；附錄 A 新增「交付階段」欄並修正 P0 定義（P0 表重要性、不必然在階段 1 交付）；§5.2、§12 配合更新；根目錄舊 watchlist.json 改名 .obsolete 待刪；verify_kit.py 修正 Windows 編碼崩潰並納入新檔檢查。SA 文件經確認不設離線副本（需求已整併進附錄 A、B，本機亦無存檔） |
+
+---
+
+## 附錄 A：功能需求（取自 SA 文件 v0.3）
+
+優先序 P0＞P1＞P2 表示重要性（沿用 SA 文件 v0.3）；「交付階段」欄為實際排程，依 §9 為準——P0 是 MVP 核心必備，但不必然在階段 1 交付（FR-02／06／08 排在階段 2）。
+
+| 編號 | 模組 | 需求 | 優先 | 交付階段 |
+| --- | --- | --- | --- | --- |
+| FR-01 | 即時行情 | 盤中每 30 分鐘抓取觀察清單快照，顯示成交價、漲跌幅、累計成交量與資料時間 | P0 | 1 |
+| FR-02 | 即時行情 | 個股頁顯示 30 分 K 與日 K，盤中隨快照延伸 | P0 | 2（個股頁） |
+| FR-03 | 即時行情 | 顯示五檔買賣（MIS `a`、`b`） | P1 | 2（個股頁） |
+| FR-04 | 觀察清單 | 依題材建立、編輯、排序清單，一檔可屬多個題材 | P0 | 1（顯示）；編輯 2+（題材寫入 API 尚未定義，§5.5） |
+| FR-05 | 觀察清單 | 題材熱力圖：各題材平均漲跌幅與成交量變化，依 4 分類分區 | P1 | 1（基本）→ 2（完整） |
+| FR-06 | 技術指標 | MA、RSI、KD、MACD，參數可調（VWAP 第一版不做） | P0 | 2 |
+| FR-07 | 技術指標 | 量能異常：某時點累計量 ÷ 近 20 日同時點平均，≥ 2 倍警示 | P1 | 4（需先累積 20 交易日資料） |
+| FR-08 | 警示 | 自訂價格、漲跌幅、指標交叉條件，觸發時以瀏覽器通知與頁面提示 | P0 | 2 |
+| FR-09 | 模型 | 顯示盤後模型對次日方向／區間的預測與信心度 | P1 | 3 |
+| FR-10 | 模型 | 評估面板：命中率、與基準比較、預測與實際對照圖 | P1 | 3（近 60 日命中率需預測史累積） |
+| FR-11 | 報告 | 連結 TASK-Schedule 產出的台股趨勢日報（讀取其輸出位置，兩專案不共用執行環境），可依日期查詢 | P2 | 3 |
+| FR-12 | 報告 | 每日盤後自動產生題材摘要（Gemini，缺 key 退回樣板） | P2 | 3 |
+| FR-13 | 基本面 | 個股頁顯示月營收、EPS、殖利率、除息日 | P1 | 3 |
+| FR-14 | 回測 | 指標策略歷史回測 | P2 | 4 |
+| FR-15 | 系統 | 資料源狀態、最後更新時間、被擋次數、price_kind 分布 | P0 | 1 |
+
+## 附錄 B：非功能需求
+
+| 編號 | 類別 | 需求 |
+| --- | --- | --- |
+| NFR-01 | 時效 | 盤中快照間隔 ≤ 30 分鐘；畫面一律標示資料時間與價格類型 |
+| NFR-02 | 容量 | 追蹤 101 檔、可擴充至 200 檔；快照保存 1 年、日 K 至少 3 年 |
+| NFR-03 | 可用性 | 每日 10 次快照至少成功 9 次；MIS 失敗時沿用上一次快照並標「延遲」，缺值顯示「待補」 |
+| NFR-04 | 安全 | 金鑰只放 Secret Manager／環境變數；儀表板需 Google 登入並驗證允許清單 |
+| NFR-05 | 合規 | 遵守來源使用條款與請求頻率；僅供個人使用，不對外轉發行情 |
+| NFR-06 | 成本 | 每月 0 元，全部在 Google Cloud 免費額度內，設定 1 元預算告警 |
+| NFR-07 | 可維護性 | 資料源以 Adapter 介面抽象，未來換付費即時源不動其他模組 |
+| NFR-08 | 可觀測性 | 每次 Job 記錄來源、耗時、成功檔數、錯誤、price_kind 分布 |
+| NFR-09 | 相容性 | 桌面版 Chrome、Edge、Safari；手機以響應式版面瀏覽 |

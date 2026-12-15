@@ -1,0 +1,22 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+.mypy_cache/
+
+# Node / frontend
+node_modules/
+frontend/dist/
+
+# Local data & reports
+data/
+gate1_reports/
+*.log
+
+# Secrets — never commit
+.env
+.env.*
+*.key
+service-account*.json

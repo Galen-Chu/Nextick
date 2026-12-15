@@ -1,0 +1,15 @@
+{
+  "probe": "nextick-gate1 (reference/probe_gate1.py)",
+  "environment": "Google Cloud Shell（Google 機房 IP），Python 3.12.3",
+  "date": "2026-12-09",
+  "source_note": "摘自使用者貼回的 GATE1_REPORT 摘要；完整 JSON 報告留在使用者的 Cloud Shell gate1_reports/",
+  "verdict": "PASS",
+  "runs": [
+    {"time": "13:19", "session": "盤中（尾盤前）", "probe_version": 3, "overall": "PASS", "resolved": 101, "mis_coverage": 1.0, "wall_secs": 9.82, "batch_p50_secs": 1.89, "batch_max_secs": 2.01, "mis_age_p50_sec": 78, "price_kinds": {"last": 13, "mid_quote": 85, "one_side_quote": 3}, "mis_blocked": 0, "error_count": 1, "note": "1 批失敗後重試成功"},
+    {"time": "09:38", "session": "盤中", "probe_version": 3, "overall": "PASS", "resolved": 101, "mis_coverage": 1.0, "wall_secs": 8.61, "batch_p50_secs": 2.01, "batch_max_secs": 2.05, "mis_age_p50_sec": 53, "price_kinds": {"mid_quote": 97, "last": 3, "prev_trade": 1}, "mis_blocked": 0, "error_count": 0},
+    {"time": "09:34", "session": "盤中", "probe_version": 3, "overall": "WARN", "round_verdict": "PASS", "resolved": 101, "mis_coverage": 1.0, "wall_secs": 10.47, "batch_p50_secs": 3.01, "batch_max_secs": 3.48, "mis_age_p50_sec": 33, "price_kinds": {"mid_quote": 91, "last": 9, "one_side_quote": 1}, "mis_blocked": 0, "error_count": 0, "note": "市場別解析步驟遇到網路不穩，重試後成功"},
+    {"time": "08:50", "session": "開盤前", "probe_version": 2, "overall": "WARN", "resolved": 100, "mis_coverage": 1.0, "wall_secs": 3.26, "batch_p50_secs": 0.1, "mis_age_p50_sec": 12, "price_kinds": {"prev_trade": 90, "mid_quote": 10}, "mis_blocked": 0, "unresolved": ["5371", "6806"], "note": "非盤中；5371 已由 3718 取代、6806 已下市"},
+    {"time": "08:24", "session": "開盤前", "probe_version": 1, "overall": "FAIL", "resolved": 100, "mis_coverage": 0.0, "wall_secs": 95.18, "batch_p50_secs": 0.05, "yahoo_blocked": 200, "mis_blocked": 0, "note": "第 1 版判定邏輯問題（開盤前無成交價）；確認 Yahoo 從 Google 機房 IP 全部 403/429"}
+  ],
+  "eod_sources": {"twse_openapi_STOCK_DAY_ALL": {"ok": true, "rows": 1396}, "tpex_openapi_mainboard_quotes": {"ok": true, "rows": 1023}}
+}
