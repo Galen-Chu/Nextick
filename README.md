@@ -44,13 +44,71 @@ npm install && npm run build      # 建置前端；npm run dev 可代理 /api �
 
 ## 部署（Cloud Shell）
 
+前置：完成 [`deploy/budget.md`](deploy/budget.md)（連結帳單、1 元預算告警）。以下在 Cloud Shell 的 repo 根目錄執行。
+
 ```bash
-bash deploy/deploy_service.sh <PROJECT_ID> <REGION> <ALLOWED_EMAILS>   # 服務（API＋前端）
-bash deploy/deploy_jobs.sh    <PROJECT_ID> <REGION>                    # snapshot Job
-bash deploy/scheduler.sh      <PROJECT_ID> <REGION>                    # 每日 10 次排程
+git clone https://github.com/Galen-Chu/Nextick.git && cd Nextick
+PROJECT=<PROJECT_ID>; REGION=asia-east1; EMAILS=<you@gmail.com>   # 多個 email 以逗號分隔
+gcloud config set project $PROJECT
 ```
 
-部署前先完成 [`deploy/budget.md`](deploy/budget.md)（連結帳單、1 元預算告警）。
+1. **部署服務**（API＋前端；會啟用必要 API、建立 Firestore Native 資料庫，已存在則略過）：
+
+   ```bash
+   bash deploy/deploy_service.sh $PROJECT $REGION $EMAILS
+   ```
+
+   最後印出服務 URL（`https://nextick-….run.app`）。此時開網頁會看到「管理者尚未設定 Google Client ID」，屬正常。
+
+2. **建立 Google 登入用的 OAuth 用戶端**（Console 操作，[官方說明](https://developers.google.com/identity/gsi/web/guides/get-google-api-clientid)）：
+   - Google Auth Platform → **Branding**：填應用程式名稱、支援 email → Save。
+   - **Audience**：選 External；發布狀態為 Testing 時，把允許登入的 email 加進測試使用者。
+   - **Clients** → Create client → 應用程式類型 **Web application**；
+     「已授權的 JavaScript 來源」填步驟 1 的服務 URL（只要 `https://` 加主機名，不含路徑）。
+     不需要重新導向 URI。
+   - 複製產生的 Client ID（`….apps.googleusercontent.com`）。
+
+3. **補上 Client ID**（只改環境變數，不重建映像；`--update-env-vars` 會保留其他變數）：
+
+   ```bash
+   gcloud run services update nextick --region $REGION \
+     --update-env-vars NEXTICK_GOOGLE_CLIENT_ID=<CLIENT_ID>
+   ```
+
+   重新整理網頁，應出現 Google 登入按鈕；用允許清單內的帳號登入。
+
+4. **部署 snapshot Job**（部署後立即試跑一次；非盤中回 `skipped_closed` 屬正常）：
+
+   ```bash
+   bash deploy/deploy_jobs.sh $PROJECT $REGION
+   ```
+
+5. **建立排程**（`nextick-intraday`，台北時間週一至五 09:00–13:30 每 30 分，每日 10 次）：
+
+   ```bash
+   bash deploy/scheduler.sh $PROJECT $REGION
+   ```
+
+### 部署後確認
+
+| 項目 | 方式 | 預期 |
+| --- | --- | --- |
+| 服務存活 | `curl <服務 URL>/api/health` | 200 |
+| 環境變數 | `gcloud run services describe nextick --region $REGION --format 'yaml(spec.template.spec.containers[0].env)'` | 5 個 `NEXTICK_*`，email 清單完整 |
+| 登入保護 | 未登入時呼叫 `/api/latest` | 401 |
+| 排程存在 | `gcloud scheduler jobs list --location $REGION` | 有 `nextick-intraday`、ENABLED |
+| 盤中執行 | 交易日 09:00 後看網頁「系統狀態」 | 每輪 `ok`、`wall_secs` ≤ 30 |
+| 費用 | 帳單頁 | 當月 0 元 |
+
+### 常見問題
+
+- **重跑腳本**：`deploy_service.sh`、`deploy_jobs.sh` 可重跑（會更新；服務的環境變數採合併，已設的 Client ID 會保留，
+  也可用第 4 個參數直接帶入）；`scheduler.sh` 的排程已存在時會報錯，
+  改用 `gcloud scheduler jobs update http nextick-intraday …` 或先刪除再建。
+- **`--source` 建置權限不足**：確認 Compute Engine 預設服務帳戶仍有專案編輯者權限（個人帳號建立的專案預設會有）。
+- **登入出現 access_denied**：發布狀態為 Testing 時，該 email 必須在 Audience 的測試使用者名單內。
+- **登入後 403**：email 不在 `NEXTICK_ALLOWED_EMAILS`。多個 email 含逗號，要用 gcloud 的 `^;^` 自訂分隔語法：
+  `gcloud run services update nextick --region $REGION --update-env-vars "^;^NEXTICK_ALLOWED_EMAILS=a@x.com,b@y.com"`。
 
 ## 檢查開發包
 
