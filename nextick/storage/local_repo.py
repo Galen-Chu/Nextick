@@ -1,0 +1,66 @@
+"""本機 JSON 檔儲存（開發、測試、無 GCP 環境用）。目錄結構：
+
+data/
+├── latest.json                 # latest/current
+├── securities.json             # securities/{code}
+├── runs.json                   # 最近 100 筆執行紀錄
+└── snapshots/{YYYYMMDD}/{HHMM}.json
+"""
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+
+class LocalRepo:
+    def __init__(self, data_dir: Path | str):
+        self.root = Path(data_dir)
+        self.root.mkdir(parents=True, exist_ok=True)
+        (self.root / "snapshots").mkdir(exist_ok=True)
+
+    def _read(self, rel: str, default):
+        p = self.root / rel
+        if not p.exists():
+            return default
+        return json.loads(p.read_text(encoding="utf-8"))
+
+    def _write(self, rel: str, data) -> None:
+        p = self.root / rel
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(json.dumps(data, ensure_ascii=False, indent=1), encoding="utf-8")
+
+    # --- 快照 ---
+    def save_snapshot(self, date: str, slot: str, doc: dict) -> None:
+        self._write(f"snapshots/{date}/{slot}.json", doc)
+
+    def save_latest(self, doc: dict) -> None:
+        self._write("latest.json", doc)
+
+    def get_latest(self) -> dict | None:
+        return self._read("latest.json", None)
+
+    # --- 執行紀錄 ---
+    def save_run(self, run: dict) -> None:
+        runs = self._read("runs.json", [])
+        runs.append(run)
+        self._write("runs.json", runs[-100:])
+
+    def list_runs(self, limit: int = 20) -> list[dict]:
+        runs = self._read("runs.json", [])
+        return list(reversed(runs[-limit:]))
+
+    # --- 證券基本資料 ---
+    def load_securities(self) -> dict[str, dict]:
+        return self._read("securities.json", {})
+
+    def save_securities(self, changed: dict[str, dict]) -> None:
+        if not changed:
+            return
+        all_sec = self._read("securities.json", {})
+        all_sec.update(changed)
+        self._write("securities.json", all_sec)
+
+    # --- 題材（初次寫入 config 內容，之後使用者編輯為準）---
+    def save_themes_if_absent(self, watchlist: dict) -> None:
+        if not (self.root / "themes.json").exists():
+            self._write("themes.json", watchlist["themes"])

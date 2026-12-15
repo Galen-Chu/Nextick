@@ -1,0 +1,89 @@
+"""MIS Adapter 測試：批次參數、403/429 立即停（不重試不規避）、其他錯誤重試一次。"""
+import pytest
+
+from nextick.adapters.base import HttpError, MisBlocked
+from nextick.adapters.mis import MIS_API, MIS_HOME, MisAdapter
+
+
+class StubFetcher:
+    def __init__(self, payloads):
+        self.payloads = list(payloads)
+        self.urls = []
+
+    def warm(self):
+        pass
+
+    def get_json(self, url, referer=None):
+        self.urls.append(url)
+        p = self.payloads.pop(0)
+        if isinstance(p, Exception):
+            raise p
+        return p, 0.01
+
+
+def adapter(payloads, **kw):
+    f = StubFetcher(payloads)
+    return MisAdapter(fetcher=f, pause=0, sleeper=lambda _s: None, **kw), f
+
+
+def payload(codes, ex="tse"):
+    return {"msgArray": [{"c": c, "n": f"N{c}", "ex": ex, "z": "100", "y": "99",
+                          "d": "20261215", "t": "10:00:00"} for c in codes],
+            "rtcode": "0000", "rtmessage": "OK"}
+
+
+class TestFetchChannels:
+    def test_url_has_contract_params(self):
+        ad, f = adapter([payload(["2330", "2454"])])
+        items, meta = ad.fetch_channels(["tse_2330.tw", "tse_2454.tw"])
+        assert [i["c"] for i in items] == ["2330", "2454"]
+        url = f.urls[0]
+        assert url.startswith(MIS_API)
+        assert "ex_ch=tse_2330.tw%7Ctse_2454.tw" in url or "ex_ch=tse_2330.tw|tse_2454.tw" in url
+        assert "json=1" in url and "delay=0" in url and "_=" in url
+
+    def test_batches_chunked_by_size(self):
+        codes = [f"{i:04d}" for i in range(90)]
+        ad, _ = adapter([payload(codes[:40]), payload(codes[40:80]), payload(codes[80:])])
+        items, meta = ad.fetch_channels([f"tse_{c}.tw" for c in codes], )
+        assert len(items) == 90
+        assert [m["size"] for m in meta] == [40, 40, 10]
+
+    def test_403_raises_blocked_without_retry(self):
+        ad, f = adapter([HttpError(403, "Forbidden")])
+        with pytest.raises(MisBlocked):
+            ad.fetch_channels(["tse_2330.tw"])
+        assert len(f.urls) == 1  # 不重試、不規避（規則 5）
+
+    def test_429_raises_blocked_without_retry(self):
+        ad, f = adapter([HttpError(429, "Too Many Requests")])
+        with pytest.raises(MisBlocked):
+            ad.fetch_channels(["tse_2330.tw"])
+        assert len(f.urls) == 1
+
+    def test_timeout_retried_once_then_success(self):
+        ad, _ = adapter([HttpError(0, "TimeoutError"), payload(["2330"])])
+        items, meta = ad.fetch_channels(["tse_2330.tw"])
+        assert len(items) == 1
+        assert len(meta) == 2  # 失敗一次＋成功一次
+        assert meta[-1]["attempt"] == 2 and meta[-1]["status"] == 200
+
+    def test_timeout_gives_up_after_retries(self):
+        ad, _ = adapter([HttpError(0, "TimeoutError"), HttpError(0, "TimeoutError")])
+        items, meta = ad.fetch_channels(["tse_2330.tw"])
+        assert items == []
+        assert meta[-1]["status"] == 0 and meta[-1]["attempt"] == 2
+
+
+class TestResolveMarkets:
+    def test_both_prefixes_and_ex_wins(self):
+        ad, _ = adapter([payload(["3081"], ex="otc"), payload([])])
+        found, unresolved, errors = ad.resolve_markets(["3081"])
+        assert found == {"3081": "otc"}
+        assert not unresolved and not errors
+
+    def test_unresolved_when_both_empty(self):
+        ad, _ = adapter([payload([]), payload([])])
+        found, unresolved, _ = ad.resolve_markets(["9999"])
+        assert found == {}
+        assert unresolved == ["9999"]

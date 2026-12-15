@@ -1,0 +1,54 @@
+"""Firestore 儲存（正式環境，§5.3）。估計每日寫入 < 100 次、讀取 < 2,000 次。
+
+路徑：
+- snapshots/{YYYYMMDD}/slots/{HHMM}
+- latest/current
+- securities/{code}（有變動才寫）
+- themes/{id}
+- system_runs/{run_id}（Spec §5.3 寫「system/runs/{run_id}」；Firestore 路徑必須
+  collection/document 交替，採單一 collection system_runs，於 §13 記錄此詮釋）
+"""
+from __future__ import annotations
+
+
+class FirestoreRepo:
+    def __init__(self, project: str | None = None):
+        from google.cloud import firestore  # 延後 import：local 模式不需要
+        self._db = firestore.Client(project=project)
+
+    def save_snapshot(self, date: str, slot: str, doc: dict) -> None:
+        self._db.collection("snapshots").document(date).collection("slots").document(slot).set(doc)
+
+    def save_latest(self, doc: dict) -> None:
+        self._db.collection("latest").document("current").set(doc)
+
+    def get_latest(self) -> dict | None:
+        snap = self._db.collection("latest").document("current").get()
+        return snap.to_dict() if snap.exists else None
+
+    def save_run(self, run: dict) -> None:
+        self._db.collection("system_runs").document(run["run_id"]).set(run)
+
+    def list_runs(self, limit: int = 20) -> list[dict]:
+        snaps = (self._db.collection("system_runs")
+                 .order_by("started_at", direction="DESCENDING").limit(limit).stream())
+        return [s.to_dict() or {} for s in snaps]
+
+    def load_securities(self) -> dict[str, dict]:
+        snaps = self._db.collection("securities").stream()
+        return {s.id: s.to_dict() or {} for s in snaps}
+
+    def save_securities(self, changed: dict[str, dict]) -> None:
+        if not changed:
+            return
+        batch = self._db.batch()
+        for code, doc in changed.items():
+            batch.set(self._db.collection("securities").document(code), doc)
+        batch.commit()
+
+    def save_themes_if_absent(self, watchlist: dict) -> None:
+        col = self._db.collection("themes")
+        existing = {s.id for s in col.limit(len(watchlist["themes"]) + 1).stream()}
+        for t in watchlist["themes"]:
+            if t["id"] not in existing:
+                col.document(t["id"]).set(t)

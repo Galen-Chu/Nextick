@@ -1,0 +1,84 @@
+"""API 測試（TestClient＋本地儲存；auth=none 模式）。"""
+import pytest
+from fastapi.testclient import TestClient
+
+from nextick.api.app import create_app
+from nextick.jobs.snapshot_job import run_snapshot
+from nextick.storage.local_repo import LocalRepo
+
+from fakes import NOW, FakeMisAdapter
+
+TRADING_DATE = "20261215"
+
+
+@pytest.fixture()
+def seeded(settings, market_map):
+    repo = LocalRepo(settings.data_dir)
+    run_snapshot(settings, adapter=FakeMisAdapter(market_map, TRADING_DATE),
+                 repo=repo, now=NOW, log=lambda *_: None)
+    app = create_app(settings)
+    return app, repo
+
+
+class TestApi:
+    def test_health(self, seeded):
+        app, _ = seeded
+        with TestClient(app) as c:
+            r = c.get("/api/health")
+        assert r.status_code == 200 and r.json()["ok"] is True
+
+    def test_latest_shape_and_price_kind(self, seeded, watchlist):
+        app, _ = seeded
+        with TestClient(app) as c:
+            doc = c.get("/api/latest").json()
+        assert doc["date"] == TRADING_DATE
+        assert set(doc["quotes"]) == set(watchlist["unique_codes"])
+        for q in doc["quotes"].values():
+            assert "price_kind" in q and "data_time" in q and "themes" in q
+        assert len(doc["themes"]) == 15
+
+    def test_latest_empty_reason(self, settings):
+        app = create_app(settings)
+        with TestClient(app) as c:
+            doc = c.get("/api/latest").json()
+        assert doc.get("empty") is True and "reason" in doc
+
+    def test_watchlist(self, seeded):
+        app, _ = seeded
+        with TestClient(app) as c:
+            wl = c.get("/api/watchlist").json()
+        assert len(wl["themes"]) == 15 and len(wl["categories"]) == 4
+        names = next(t for t in wl["themes"] if t["id"] == "chips")["names"]
+        assert names["2330"] == "測試2330"
+
+    def test_themes_endpoint(self, seeded):
+        app, _ = seeded
+        with TestClient(app) as c:
+            r = c.get("/api/themes").json()
+        assert len(r["themes"]) == 15 and r["generated_at"]
+
+    def test_system_status_runs(self, seeded):
+        app, _ = seeded
+        with TestClient(app) as c:
+            r = c.get("/api/system/status").json()
+        assert len(r["runs"]) >= 1
+        assert r["runs"][0]["status"] == "ok"
+        assert r["latest_date"] == TRADING_DATE
+
+
+class TestAuthGate:
+    def test_google_mode_requires_bearer(self, tmp_path, settings, monkeypatch):
+        s = type(settings)(storage_mode="local", data_dir=tmp_path / "d",
+                           watchlist_path=settings.watchlist_path, gcp_project="",
+                           auth_mode="google", allowed_emails=("a@b.c",),
+                           google_client_id="", mis_batch=40, mis_pause=1.0,
+                           mis_timeout=15, mis_retries=1)
+        app = create_app(s)
+        with TestClient(app) as c:
+            assert c.get("/api/latest").status_code == 401
+            assert c.get("/api/health").status_code == 200  # health 不鎖
+
+    def test_none_mode_is_open(self, seeded):
+        app, _ = seeded
+        with TestClient(app) as c:
+            assert c.get("/api/latest").status_code == 200
