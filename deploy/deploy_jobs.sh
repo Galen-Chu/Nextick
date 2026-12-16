@@ -14,7 +14,8 @@ gcloud run jobs deploy nextick-snapshot \
   --task-timeout 10m \
   --max-retries 0 \
   --set-env-vars "NEXTICK_GCP_PROJECT=$PROJECT,NEXTICK_STORAGE=firestore,NEXTICK_AUTH_MODE=none" \
-  --command python --args "-m,nextick.jobs.snapshot_job"
+  --command python --args=-m,nextick.jobs.snapshot_job
+# 註：--args 的值以 - 開頭，必須用 = 綁定，否則 gcloud 當成另一個旗標（expected one argument）
 
 echo "→ 立即執行一次驗證（非盤中會回 skipped_closed，屬正常）…"
 gcloud run jobs execute nextick-snapshot --region "$REGION" --project "$PROJECT" --wait
