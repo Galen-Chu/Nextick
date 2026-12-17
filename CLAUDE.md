@@ -17,6 +17,7 @@ NexTick 是**獨立專案**。它參考 [TASK-Schedule](https://github.com/Galen
 1. 執行 `python3 tools/verify_kit.py`，必須全部通過。
 2. 閱讀順序：`NexTick_Spec.md` → `config/watchlist.json` → `reference/probe_gate1.py`（已實測的資料擷取參考實作）
    → TASK-Schedule 的 `CLAUDE.md`（參考它的 fail-visible 原則與地雷紀錄寫法）→ Spec 附錄 A、B（功能與非功能需求）。
+3. **現況與待辦**看 `docs/PLAN.md` 開頭「下一步」；開發歷程與驗收紀錄在 `docs/HISTORY.md`（只追加）。
 
 ## 不可違反的規則
 

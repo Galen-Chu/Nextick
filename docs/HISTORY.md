@@ -1,0 +1,53 @@
+# NexTick — 開發歷程（append-only）
+
+> 開發時間軸、驗收紀錄、事故經過寫在這裡，**只往後追加、原封保留**。規則與地雷的一行版本在 `NexTick_Spec.md` §10。
+
+## 2026-12-15～18　階段 1 首次部署與第一次驗收（未通過）
+
+### 部署（Cloud Shell，專案 `nextick-517806`，asia-east1）
+
+- 服務 URL：https://nextick-4lskedmcdq-de.a.run.app （Google 登入＋email 允許清單；Client ID 以 `/api/config` 執行期提供）。
+- 線上探針（2026-12-16）：`/api/health` 200（`storage: firestore`）；未登入 `/api/latest`、`/api/system/status` 皆 401；首頁載入前端 bundle 與 GSI。
+- 排程 `nextick-intraday`（`0,30 9-13 * * 1-5`，Asia/Taipei），首次觸發 2026-12-16 09:00，以 `nextick-scheduler` 服務帳戶執行。
+- 部署途中三個問題（已修進 `deploy/`，commit `b804e25`、`77282e5`、`6232396`）：
+  1. `--source` 建置 PERMISSION_DENIED：新專案 Compute 預設服務帳戶無編輯者角色 → 授 `roles/run.builder`，並預先授 `roles/datastore.user`（執行期 Firestore）。
+  2. `deploy_jobs.sh`：`--args "-m,…"` 被 gcloud 當成旗標（expected one argument）→ `--args=-m,…`。
+  3. 多個 email 含逗號會拆壞 `--set-env-vars` → `^;^` 自訂分隔＋`--update-env-vars`（合併，重跑不清掉 Client ID）。單一 email 已實測解析正確；多 email 尚未實測。
+
+### 第一次驗收結果（排程 10 次／日；12/16 08:31 為手動執行，不計）
+
+來源：`gcloud logging read … textPayload:"NEX_RUN"`（使用者 2026-12-18 貼回）。
+
+| 日期 | `ok`（≥ 9） | 其中 101 檔全取得 | 每輪 ≤ 30 秒 | 403/429 | 判定 |
+| --- | --- | --- | --- | --- | --- |
+| 12/16 | 8/10 | 6 | 1/10 | 0 | 未過 |
+| 12/17 | 5/10 | 4 | 5/10 | 0 | 未過 |
+
+逐輪（status／wall_secs／resolved／stale）：
+
+| slot | 12/16 | 12/17 |
+| --- | --- | --- |
+| 09:00 | ok／20.43／101 | ok／19.00／101 |
+| 09:30 | ok／31.98／101 | ok／73.89／61／stale 40 |
+| 10:00 | ok／47.01／101 | ok／19.68／101 |
+| 10:30 | **skipped_closed**／48.36 | **skipped_closed**／44.48 |
+| 11:00 | ok／106.24／80／stale 21 | **skipped_closed**／33.33 |
+| 11:30 | **skipped_closed**／30.41 | ok／40.36／101 |
+| 12:00 | ok／46.27／61／stale 40 | **skipped_closed**／33.36 |
+| 12:30 | ok／49.57／101 | **skipped_closed**／22.97 |
+| 13:00 | ok／35.05／101 | ok／26.98／101 |
+| 13:30 | ok／31.69／101 | **skipped_closed**／18.56 |
+
+### 診斷（讀 `nextick/jobs/snapshot_job.py`、`nextick/adapters/mis.py`）
+
+1. **誤判休市（bug）**：`is_trading_day()` 只看第一批 40 檔；第一批逾時＋重試皆失敗 → 無任何 `d` → 回 False → `skipped_closed`，Job 結束碼 0，執行清單顯示 ✔，失敗被藏起來。7 次都在交易日盤中、耗時 18–48 秒，符合「15 秒逾時＋重試」而非真休市（真休市第一批會快速回應）。
+2. **雲端 MIS 慢**：關卡 1（Cloud Shell）每批 2–3 秒、每輪 8.6–10.5 秒；Cloud Run Job 全成功輪次也 31–50 秒，每批十幾秒，逼近 15 秒逾時 → 整批失敗、沿用上一筆（`stale` 40／21 正好是一整批）。
+3. 0 次 403/429：未觸發節流封鎖，屬「慢」而非「擋」。
+4. **待補證據**：各批錯誤類型（TimeoutError 或 ConnectionReset 等）存在 Firestore `system_runs/{run_id}.batches[].error`，log 沒有；查詢指令見 `docs/PLAN.md`「下一步」。
+
+### 使用者裁決（2026-12-18）
+
+- `partial`（部分批次失敗、有 stale）**驗收不算成功**。
+- MIS 逾時 15 → **30 秒**（重試仍 ≤ 1 次、間隔仍 ≥ 1 秒，不違反規則 5）。
+- 每輪上限 30 → **120 秒**。
+- 程式修正交由後續 Agent 處理；本次只更新 Spec（標〔待實作〕）、PLAN、HISTORY。

@@ -70,7 +70,7 @@ NexTick 是**獨立專案**（repo：[Galen-Chu/Nextick](https://github.com/Gale
 - **端點**：`GET https://mis.twse.com.tw/stock/api/getStockInfo.jsp`
 - **參數**：`ex_ch=tse_2330.tw|otc_3081.tw|…`（上市 `tse_`、上櫃 `otc_`，以 `|` 串接）、`json=1`、`delay=0`、`_=<毫秒時間戳>`
 - **前置**：先 GET `https://mis.twse.com.tw/stock/index.jsp` 取 cookie；請求帶 `Referer` 為該頁、一般瀏覽器 User-Agent
-- **節流參數**：批次 40、批次間隔 1 秒、逾時 15 秒、重試 1 次
+- **節流參數**：批次 40、批次間隔 1 秒、逾時 30 秒、重試 1 次（逾時 2026-12-18 由 15 秒調為 30 秒，見 §10 地雷 8；〔待實作〕）
 - **上市/上櫃判斷**：新代號第一次出現時，`tse_` 與 `otc_` 都問一次，以回應的 `ex` 欄位為準並存起來
 - **欄位對應**
 
@@ -87,7 +87,10 @@ NexTick 是**獨立專案**（repo：[Galen-Chu/Nextick](https://github.com/Gale
 
 ### 4.2 交易日判斷
 
-不另外呼叫休市日 API。Job 啟動後第一批 MIS 回應中，多數標的的 `d`（YYYYMMDD）不等於今天 → 判定休市，記錄後直接結束。
+不另外呼叫休市日 API。Job 抓完**全部批次**後，以所有有回應的標的判斷：多數標的的 `d`（YYYYMMDD）不等於今天 → 判定休市（`skipped_closed`），記錄後結束、不寫快照。
+
+**一筆資料都沒抓到不是休市，是失敗**（`status=failed`，Job 以非 0 結束、系統頁亮紅燈）。2026-12-16／17 舊版只看第一批、
+第一批失敗就判休市，交易日盤中誤判 7 次（見 §10 地雷 9）。〔待實作〕
 
 ### 4.3 價格規則（重要）
 
@@ -189,12 +192,19 @@ Nextick/
 ### 5.4 Job 行為
 
 **snapshot_job（盤中，每 30 分鐘）**
-1. 判斷交易日（§4.2），休市直接結束。
-2. 讀 `securities`，以 MIS 批次抓取；新代號先解析市場別。
+1. 讀 `securities`，以 MIS 批次抓取全部標的；新代號先解析市場別。
+2. 判斷交易日（§4.2）：休市 → `skipped_closed` 結束；一筆都沒抓到 → `failed` 結束。
 3. 依 §4.3 計算顯示價；更新 `last_trade_price`。
 4. 計算題材強弱（成員顯示價漲跌幅等權平均）與警示，寫入 Firestore。
-5. 寫 `system/runs`。任一批 403/429 → 停止本輪、`status=blocked`、保留上一筆快照。
-6. 一輪目標 ≤ 30 秒，逾時上限 10 分鐘。
+5. 寫 `system/runs`，`status` 取值：
+   - `ok`：全部批次成功（101 檔皆本輪取得）
+   - `partial`：部分批次重試後仍失敗、有標的沿用上一筆（`stale`）——**驗收不算成功**〔待實作〕
+   - `failed`：一筆都沒抓到〔待實作〕
+   - `blocked`：任一批 403/429 → 停止本輪、保留上一筆快照
+   - `skipped_closed`：休市（§4.2）
+
+   Job 結束碼：`ok`、`skipped_closed` 為 0，其餘非 0（Cloud Run 執行清單顯示失敗，失敗可見）。
+6. 一輪目標 ≤ 120 秒（2026-12-18 由 30 秒放寬：Cloud Run 實測每批十幾秒，見 §10 地雷 8），逾時上限 10 分鐘。
 
 **eod_job（14:40）**
 1. 抓證交所、櫃買 OpenAPI 收盤價，覆蓋當日最後一筆（`official_close`），追加日 K 到 GCS。
@@ -299,8 +309,9 @@ TASK-Schedule 同樣是 MIT 授權、同一作者，可以引用其程式碼，�
 ### 階段 1：MVP（預估 1–2 週）
 範圍：MIS Adapter、snapshot_job、Firestore、`/api/latest`、觀察清單頁、總覽熱力圖、系統狀態頁、部署腳本。
 驗收：
-- 連續 2 個交易日，每日 10 次快照至少成功 9 次（`system/runs` 可查）。
-- 每輪 ≤ 30 秒；0 次 403/429。
+- 連續 2 個交易日，每日 10 次快照至少 9 次 `status=ok`（`system/runs` 可查；`partial`、`failed`、`blocked`、交易日的 `skipped_closed` 都不算成功）。
+- 每輪 ≤ 120 秒（2026-12-18 使用者裁決由 30 秒放寬）；0 次 403/429。
+- 第一次驗收（2026-12-16、17）未通過，紀錄見 `docs/HISTORY.md`；修正後重新起算。
 - 畫面每檔都顯示 `price_kind` 與資料時間；MIS 失敗時顯示「延遲」而非空白或假值。
 - 離線測試（以參考實作的 mock 模式為範本）全部通過。
 - 帳單頁確認當月費用 0。
@@ -330,6 +341,9 @@ TASK-Schedule 同樣是 MIT 授權、同一作者，可以引用其程式碼，�
 5. **GitHub Actions cron 不準時**：不要用來跑盤中任務。
 6. **Firestore 免費額度每日於太平洋時間午夜重置**，不是台北午夜。
 7. **引用的程式碼不會自動同步**：TASK-Schedule 之後修正的 bug 不會自動進到 NexTick；引用時記下來源 commit，需要時手動比對更新（§5.7）。
+8. **Cloud Run Job 連 MIS 比 Cloud Shell 慢很多**：關卡 1（Cloud Shell）每批 2–3 秒；2026-12-16／17 Cloud Run Job 全成功的輪次也要 31–50 秒、每批十幾秒，逼近 15 秒逾時而整批失敗。逾時 30 秒、每輪上限 120 秒；不可用加大並行或換 IP 規避（規則 5）。
+9. **抓取失敗不可當休市**：交易日判斷要用全部有回應的資料；零筆資料 = `failed`。舊版只看第一批，誤判休市讓失敗被藏成 ✔。
+10. **部署（2026-12-15／16 Cloud Shell 實測）**：新專案的 Compute 預設服務帳戶沒有編輯者角色，需授 `roles/run.builder`（`--source` 建置）與 `roles/datastore.user`（執行期 Firestore）；gcloud 旗標值以 `-` 開頭要寫 `--args=-m,…`；env 值含逗號（多個 email）要用 `^;^` 分隔語法。三者已寫進 `deploy/` 腳本。
 
 ---
 
@@ -348,7 +362,8 @@ TASK-Schedule 同樣是 MIT 授權、同一作者，可以引用其程式碼，�
 | --- | --- |
 | `README.md`、`LICENSE` | 專案說明（開發中擴充）、MIT 授權 |
 | `CLAUDE.md`、`AGENTS.md` | 給開發 Agent 的工作規則與閱讀順序；AGENTS.md 是統一入口，兩檔對應維護 |
-| `docs/PLAN.md` | 開發時程評估與規劃（2026-12-15） |
+| `docs/PLAN.md` | 開發時程評估與規劃（2026-12-15）；開頭「下一步」為現況與待辦 |
+| `docs/HISTORY.md` | 開發歷程、部署與驗收紀錄（只追加） |
 | `config/watchlist.json` | 4 分類、15 題材、101 檔，含角色與驅動因子 |
 | `reference/probe_gate1.py` | 關卡 1 實測腳本：MIS 擷取、市場別解析、價格規則、盤後清單核對、判定邏輯 |
 | `reference/test_probe_gate1.py` | 17 個離線測試，可作為 Adapter 測試範本 |
@@ -365,6 +380,7 @@ TASK-Schedule 同樣是 MIT 授權、同一作者，可以引用其程式碼，�
 | --- | --- | --- |
 | 2026-12-09 | 初版 | 由 SA 文件 v0.3 與關卡 1 實測結果整理；觀察清單 101 檔（5371→3718、移除 6806）；確定為獨立 repo（Galen-Chu/Nextick），引用 TASK-Schedule 程式碼的規則見 §5.7 |
 | 2026-12-15 | 文件更新 | 新增 AGENTS.md、docs/PLAN.md（時程規劃）；附錄 A 新增「交付階段」欄並修正 P0 定義（P0 表重要性、不必然在階段 1 交付）；§5.2、§12 配合更新；根目錄舊 watchlist.json 改名 .obsolete 待刪；verify_kit.py 修正 Windows 編碼崩潰並納入新檔檢查。SA 文件經確認不設離線副本（需求已整併進附錄 A、B，本機亦無存檔） |
+| 2026-12-18 | 階段 1 首次驗收（未通過） | GCP 上線（`nextick-517806`、asia-east1）；12/16、17 驗收未過（誤判休市 7 次、部分批次失敗、每輪多超過 30 秒）。使用者裁決：`partial` 不算成功、MIS 逾時 15→30 秒、每輪上限 30→120 秒。§4.1、§4.2、§5.4、§9 階段 1 驗收、§10 地雷 8–10 更新；標〔待實作〕者程式尚未修改，任務見 `docs/PLAN.md`，經過見 `docs/HISTORY.md` |
 
 ---
 
