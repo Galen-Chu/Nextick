@@ -89,6 +89,12 @@ gcloud config set project $PROJECT
    bash deploy/scheduler.sh $PROJECT $REGION
    ```
 
+6. **啟用快照一年保留的 TTL**（一次性；快照文件已帶 `expireAt` 欄位，Firestore TTL 到期自動刪除、不計費）：
+
+   ```bash
+   gcloud firestore fields ttls update expireAt --collection-group=slots --project $PROJECT
+   ```
+
 ### 部署後確認
 
 | 項目 | 方式 | 預期 |

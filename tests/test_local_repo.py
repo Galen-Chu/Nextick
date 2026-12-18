@@ -28,6 +28,12 @@ class TestLocalRepo:
         repo.save_snapshot("20261215", "1030", {"slot": "1030"})
         assert (tmp_path / "data" / "snapshots" / "20261215" / "1030.json").exists()
 
+    def test_snapshot_and_latest_together(self, tmp_path):
+        repo = LocalRepo(tmp_path / "data")
+        repo.save_snapshot_and_latest("20261215", "1030", {"slot": "1030"})
+        assert (tmp_path / "data" / "snapshots" / "20261215" / "1030.json").exists()
+        assert repo.get_latest()["slot"] == "1030"
+
     def test_themes_written_once(self, tmp_path, watchlist):
         repo = LocalRepo(tmp_path / "data")
         repo.save_themes_if_absent(watchlist)

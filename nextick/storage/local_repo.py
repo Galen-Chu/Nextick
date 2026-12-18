@@ -33,6 +33,10 @@ class LocalRepo:
     def save_snapshot(self, date: str, slot: str, doc: dict) -> None:
         self._write(f"snapshots/{date}/{slot}.json", doc)
 
+    def save_snapshot_and_latest(self, date: str, slot: str, doc: dict) -> None:
+        self.save_snapshot(date, slot, doc)
+        self.save_latest(doc)
+
     def save_latest(self, doc: dict) -> None:
         self._write("latest.json", doc)
 

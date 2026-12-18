@@ -1,7 +1,7 @@
 """Firestore 儲存（正式環境，§5.3）。估計每日寫入 < 100 次、讀取 < 2,000 次。
 
 路徑：
-- snapshots/{YYYYMMDD}/slots/{HHMM}
+- snapshots/{YYYYMMDD}/slots/{HHMM}（帶 expireAt，配 Firestore TTL 保留 1 年，NFR-02）
 - latest/current
 - securities/{code}（有變動才寫）
 - themes/{id}
@@ -10,6 +10,16 @@
 """
 from __future__ import annotations
 
+import datetime as dt
+
+SNAPSHOT_RETENTION_DAYS = 365  # NFR-02：快照保存 1 年；TTL 到期刪除不計費
+
+
+def expire_at(date: str) -> dt.datetime:
+    """快照文件（YYYYMMDD）的到期時間：寫入日＋365 天（UTC timestamp，TTL 欄位用）。"""
+    return (dt.datetime.strptime(date, "%Y%m%d").replace(tzinfo=dt.timezone.utc)
+            + dt.timedelta(days=SNAPSHOT_RETENTION_DAYS))
+
 
 class FirestoreRepo:
     def __init__(self, project: str | None = None):
@@ -17,7 +27,16 @@ class FirestoreRepo:
         self._db = firestore.Client(project=project)
 
     def save_snapshot(self, date: str, slot: str, doc: dict) -> None:
-        self._db.collection("snapshots").document(date).collection("slots").document(slot).set(doc)
+        self._db.collection("snapshots").document(date).collection("slots").document(slot) \
+            .set({**doc, "expireAt": expire_at(date)})
+
+    def save_snapshot_and_latest(self, date: str, slot: str, doc: dict) -> None:
+        """快照與 latest/current 同一 batch 寫入（O8：中斷不會兩者不一致）。"""
+        batch = self._db.batch()
+        batch.set(self._db.collection("snapshots").document(date)
+                  .collection("slots").document(slot), {**doc, "expireAt": expire_at(date)})
+        batch.set(self._db.collection("latest").document("current"), doc)
+        batch.commit()
 
     def save_latest(self, doc: dict) -> None:
         self._db.collection("latest").document("current").set(doc)

@@ -187,6 +187,10 @@ Nextick/
 | `system/runs/{run_id}` | 每次 Job 的耗時、成功檔數、錯誤、price_kind 分布 | 每日約 11 次 |
 
 - 日 K 歷史放 Cloud Storage：`bars/daily/{code}.json`（每日盤後追加）。
+- **快照保留 1 年（NFR-02，2026-12-18 起）**：snapshot 文件寫入時帶 `expireAt`（寫入日＋365 天，
+  `firestore_repo.expire_at()`），搭配 Firestore TTL policy（collection group `slots`，部署後以
+  `gcloud firestore fields ttls update expireAt --collection-group=slots` 一次性啟用）到期自動刪除；
+  官方計價 TTL 刪除不計費。`latest/current`、`securities`、`themes`、`system_runs` 不過期。
 - 估計每日寫入 < 100 次、讀取 < 2,000 次（前端每 60 秒讀 `latest/current` 一次），遠低於免費額度。
 
 ### 5.4 Job 行為

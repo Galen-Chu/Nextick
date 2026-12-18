@@ -175,8 +175,7 @@ def run_snapshot(settings: Settings | None = None, adapter: MisAdapter | None = 
     doc = {"date": date, "slot": slot, "generated_at": now.isoformat(),
            "market_open": run["market_open"], "run_id": run["run_id"],
            "quotes": quotes, "themes": themes}
-    repo.save_snapshot(date, slot, doc)
-    repo.save_latest(doc)
+    repo.save_snapshot_and_latest(date, slot, doc)
     repo.save_securities(changed_securities(codes, items, securities, date))
     repo.save_themes_if_absent(watchlist)
     run["errors"].extend([{"step": "mis", **{k: b[k] for k in ("status", "error") if k in b}}
