@@ -1,5 +1,6 @@
 import { Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react';
 import { apiGet, clearToken, getToken, setToken, unauthorizedEvent } from './api';
+import ErrorBoundary from './components/ErrorBoundary';
 import type { AppConfig, Latest, SystemStatus, Watchlist } from './types';
 import { fmtDateTime } from './format';
 import { pollDelayMs } from './polling';
@@ -153,15 +154,17 @@ export default function App() {
             onPickStock={(c) => { setStockCode(c); setTab('stock'); }} />
         )}
         <Suspense fallback={<p className="dim">載入中…</p>}>
-          {tab === 'stock' && stockCode && (
-            <StockPage code={stockCode}
-              quote={latest?.quotes?.[stockCode] ?? null}
-              onBack={() => setTab('watchlist')} />
-          )}
-          {tab === 'market' && <MarketPage />}
-          {tab === 'alerts' && <AlertsPage watchlist={watchlist} />}
-          {tab === 'model' && <ModelPage watchlist={watchlist} />}
-          {tab === 'system' && <SystemPage status={status} />}
+          <ErrorBoundary>
+            {tab === 'stock' && stockCode && (
+              <StockPage code={stockCode}
+                quote={latest?.quotes?.[stockCode] ?? null}
+                onBack={() => setTab('watchlist')} />
+            )}
+            {tab === 'market' && <MarketPage />}
+            {tab === 'alerts' && <AlertsPage watchlist={watchlist} />}
+            {tab === 'model' && <ModelPage watchlist={watchlist} />}
+            {tab === 'system' && <SystemPage status={status} />}
+          </ErrorBoundary>
         </Suspense>
       </main>
 
