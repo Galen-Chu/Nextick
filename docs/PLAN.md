@@ -21,7 +21,7 @@
 
 **待使用者**：
 
-1. 核准 `fix/phase1-acceptance` merge 進 main 並 push。
+1. ~~核准 `fix/phase1-acceptance` merge 進 main 並 push。~~（2026-12-18 已核准，merge＋push 完成）
 2. Cloud Shell `git pull` 後重跑 `bash deploy/deploy_jobs.sh $PROJECT $REGION`，**並重跑**
    `bash deploy/deploy_service.sh …`（本次有改前端 SystemPage 與樣式，服務需一併重新部署）。
 3. 決定重新驗收起算日（建議連續兩個交易日，自部署完成隔日起算）。
