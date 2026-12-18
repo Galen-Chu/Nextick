@@ -196,3 +196,19 @@ class TestIndicatorsAndPredictions:
         assert run["status"] == "failed"
         assert traded.load_indicators(TRADING_DATE) is None
         assert traded.load_predictions(TRADING_DATE) is None
+
+    def test_rsi_alert_triggers_once(self, settings, market_map, traded):
+        bars = LocalBars(settings.data_dir / "bars")
+        self.seed_history(bars, "2330")
+        traded.save_rule({"id": "ra", "code": "2330", "kind": "rsi_below",
+                          "value": 100, "active": True})  # RSI 必 < 100 → 必觸發
+        daily = bar_map(market_map)
+        twse, tpex = split_by_market(daily, market_map)
+        kw = dict(settings=settings, twse_fetch=lambda: twse, tpex_fetch=lambda: tpex,
+                  repo=traded, bars=bars, now=EOD_NOW, log=lambda *_: None)
+        run1 = run_eod(**kw)
+        assert run1.get("alerts") == 1
+        assert len(traded.load_events(TRADING_DATE)) == 1
+        run2 = run_eod(**kw)  # 同日重跑 → 去重
+        assert run2.get("alerts", 0) == 0
+        assert len(traded.load_events(TRADING_DATE)) == 1

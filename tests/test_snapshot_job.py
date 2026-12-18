@@ -204,3 +204,43 @@ class TestPartialAndFailed:
         assert exit_code("ok") == 0 and exit_code("skipped_closed") == 0
         for s in ("partial", "failed", "blocked"):
             assert exit_code(s) != 0
+
+
+class TestAlertEvaluation:
+    """FR-08：snapshot 盤中警示（同一規則同日僅首次觸發）。"""
+
+    def test_price_alert_triggers_once_per_day(self, settings, market_map):
+        repo = LocalRepo(settings.data_dir)
+        repo.save_rule({"id": "r1", "code": "2330", "kind": "price_above",
+                        "value": 1, "active": True})
+        run1 = run_snapshot(settings, adapter=make_adapter(market_map), repo=repo,
+                            now=NOW, log=lambda *_: None)
+        assert run1.get("alerts") == 1
+        events = repo.load_events(TRADING_DATE)
+        assert len(events) == 1 and events[0]["code"] == "2330"
+        assert "2330" in events[0]["message"]
+
+        later = NOW + dt.timedelta(minutes=30)
+        run2 = run_snapshot(settings, adapter=make_adapter(market_map), repo=repo,
+                            now=later, log=lambda *_: None)
+        assert run2.get("alerts", 0) == 0  # 同日去重
+        assert len(repo.load_events(TRADING_DATE)) == 1
+
+    def test_no_trigger_for_unknown_or_stale(self, settings, market_map):
+        repo = LocalRepo(settings.data_dir)
+        repo.save_rule({"id": "r2", "code": "9999", "kind": "price_above",
+                        "value": 1, "active": True})  # 不在清單 → 無報價
+        repo.save_rule({"id": "r3", "code": "2330", "kind": "price_above",
+                        "value": 99999, "active": True})  # 門檻不會到
+        run = run_snapshot(settings, adapter=make_adapter(market_map), repo=repo,
+                           now=NOW, log=lambda *_: None)
+        assert run.get("alerts", 0) == 0
+        assert repo.load_events(TRADING_DATE) == []
+
+    def test_inactive_rule_skipped(self, settings, market_map):
+        repo = LocalRepo(settings.data_dir)
+        repo.save_rule({"id": "r4", "code": "2330", "kind": "price_above",
+                        "value": 1, "active": False})
+        run = run_snapshot(settings, adapter=make_adapter(market_map), repo=repo,
+                           now=NOW, log=lambda *_: None)
+        assert run.get("alerts", 0) == 0

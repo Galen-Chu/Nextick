@@ -172,3 +172,90 @@ class TestAuthGate:
         app, _ = seeded
         with TestClient(app) as c:
             assert c.get("/api/latest").status_code == 200
+
+
+class TestPhase2Api:
+    """階段 2：bars／indicators／alerts（§5.5）。"""
+
+    def test_bars_1d(self, seeded):
+        app, repo = seeded
+        from nextick.storage.bars import LocalBars
+        bars = LocalBars(repo.root / "bars")  # 與 build_bars 同根
+        bars.append("2330", {"date": "20261214", "open": 99, "high": 101, "low": 98,
+                             "close": 100, "volume": 1000})
+        bars.append("2330", {"date": "20261215", "open": 100, "high": 102, "low": 99,
+                             "close": 101, "volume": 1100})
+        with TestClient(app) as c:
+            r = c.get("/api/securities/2330/bars?interval=1d")
+        assert r.status_code == 200
+        assert [b["date"] for b in r.json()["bars"]] == ["20261214", "20261215"]
+
+    def test_bars_30m_from_snapshots(self, seeded):
+        app, _ = seeded
+        with TestClient(app) as c:
+            r = c.get("/api/securities/2330/bars?interval=30m")
+        assert r.status_code == 200
+        points = r.json()["points"]
+        assert len(points) == 1  # snapshot 一輪（10:30）
+        assert points[0]["price"] is not None
+        assert points[0]["t"].startswith("20261215T10:30")
+
+    def test_bars_bad_interval_400(self, seeded):
+        app, _ = seeded
+        with TestClient(app) as c:
+            assert c.get("/api/securities/2330/bars?interval=5m").status_code == 400
+
+    def test_indicators_endpoint(self, seeded):
+        app, repo = seeded
+        repo.save_indicators(TRADING_DATE,
+                             {"date": TRADING_DATE,
+                              "codes": {"2330": {"ready": True, "rsi14": 58.8}}})
+        with TestClient(app) as c:
+            r = c.get("/api/securities/2330/indicators")
+        assert r.status_code == 200 and r.json()["rsi14"] == 58.8
+
+    def test_indicators_absent(self, seeded):
+        app, _ = seeded
+        with TestClient(app) as c:
+            r = c.get("/api/securities/9999/indicators")
+        assert r.status_code == 200 and r.json()["ready"] is False
+
+    def test_alert_rule_crud(self, seeded):
+        app, _ = seeded
+        with TestClient(app) as c:
+            r = c.post("/api/alerts/rules",
+                       json={"code": "2330", "kind": "price_above", "value": 100,
+                             "note": "測試"})
+            assert r.status_code == 201
+            rid = r.json()["id"]
+            rules = c.get("/api/alerts/rules").json()["rules"]
+            assert any(x["id"] == rid for x in rules)
+            r2 = c.put(f"/api/alerts/rules/{rid}", json={"active": False})
+            assert r2.json()["active"] is False
+            assert c.delete(f"/api/alerts/rules/{rid}").status_code == 200
+            assert c.delete(f"/api/alerts/rules/{rid}").status_code == 404
+
+    def test_alert_rule_validation(self, seeded):
+        app, _ = seeded
+        with TestClient(app) as c:
+            assert c.post("/api/alerts/rules",
+                          json={"code": "2330", "kind": "nope", "value": 1}).status_code == 400
+            assert c.post("/api/alerts/rules",
+                          json={"code": "2330", "kind": "price_above",
+                                "value": "x"}).status_code == 400
+
+    def test_alert_events_since(self, seeded):
+        app, repo = seeded
+        from nextick.util import date_str, now_tpe
+        today = date_str(now_tpe())  # 端點以「今天」回推 N 天
+        repo.append_events(today, [
+            {"id": "price_above-r1", "ts": "2026-12-18T10:30:00+08:00",
+             "rule_id": "r1", "code": "2330", "kind": "price_above", "message": "m1"},
+            {"id": "price_above-r2", "ts": "2026-12-18T11:00:00+08:00",
+             "rule_id": "r2", "code": "2330", "kind": "price_above", "message": "m2"}])
+        with TestClient(app) as c:
+            r = c.get("/api/alerts/events")
+            assert len(r.json()["events"]) == 2
+            r2 = c.get("/api/alerts/events",
+                       params={"since": "2026-12-18T10:30:00+08:00"})
+            assert [e["message"] for e in r2.json()["events"]] == ["m2"]

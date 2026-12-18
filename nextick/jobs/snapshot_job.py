@@ -21,6 +21,7 @@ from pathlib import Path
 
 from nextick.adapters.base import MisBlocked
 from nextick.adapters.mis import MisAdapter
+from nextick.domain.alerts import SNAPSHOT_KINDS, evaluate_snapshot_rule, triggered_event
 from nextick.domain.pricing import carry_stale, merge_last_trade, parse_mis_item
 from nextick.domain.themes import theme_strengths
 from nextick.settings import Settings, build_repo
@@ -181,6 +182,27 @@ def run_snapshot(settings: Settings | None = None, adapter: MisAdapter | None = 
     run["errors"].extend([{"step": "mis", **{k: b[k] for k in ("status", "error") if k in b}}
                           for b in meta if b.get("error")])
     batch_failed = any(b.get("error") for b in meta)
+
+    # 警示評估（FR-08；同一規則同日僅首次觸發——stale／待補不觸發，規則 3）
+    rules = [r for r in repo.load_rules()
+             if r.get("kind") in SNAPSHOT_KINDS and r.get("active", True)]
+    events = []
+    if rules:
+        already = {e["id"] for e in repo.load_events(date)}
+        for rule in rules:
+            q = quotes.get(rule.get("code") or "")
+            if q and evaluate_snapshot_rule(rule, q):
+                value = q.get("price") if rule["kind"].startswith("price") else q.get("change_pct")
+                ev = triggered_event(rule, rule["code"], q.get("name"), value,
+                                     now.isoformat(), slot)
+                if ev["id"] not in already:
+                    events.append(ev)
+        repo.append_events(date, events)
+        if events:
+            run["alerts"] = len(events)
+            for ev in events:
+                log(f"  ⚠ {ev['message']}")
+
     return finish(status="partial" if batch_failed else "ok", resolved=resolved,
                   priced=priced, price_kinds=kinds, mis_blocked=0, batches=meta)
 

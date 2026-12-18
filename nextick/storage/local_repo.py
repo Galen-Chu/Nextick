@@ -81,3 +81,45 @@ class LocalRepo:
 
     def load_predictions(self, date: str) -> dict | None:
         return self._read(f"predictions/{date}.json", None)
+
+    # --- 警示（FR-08，§5.3）---
+    def load_rules(self) -> list[dict]:
+        return self._read("alert_rules.json", [])
+
+    def save_rule(self, rule: dict) -> dict:
+        rules = [r for r in self.load_rules() if r["id"] != rule["id"]]
+        rules.append(rule)
+        self._write("alert_rules.json", rules)
+        return rule
+
+    def delete_rule(self, rule_id: str) -> bool:
+        rules = self.load_rules()
+        kept = [r for r in rules if r["id"] != rule_id]
+        if len(kept) == len(rules):
+            return False
+        self._write("alert_rules.json", kept)
+        return True
+
+    def load_events(self, date: str) -> list[dict]:
+        return (self._read(f"alert_events/{date}.json", {}) or {}).get("events", [])
+
+    def append_events(self, date: str, events: list[dict]) -> None:
+        if not events:
+            return
+        doc = self._read(f"alert_events/{date}.json", {}) or {"date": date, "events": []}
+        known = {e["id"] for e in doc["events"]}
+        doc["events"].extend(e for e in events if e["id"] not in known)
+        self._write(f"alert_events/{date}.json", doc)
+
+    # --- 盤中序列（30 分快照，§5.5 bars interval=30m）---
+    def load_day_slots(self, date: str) -> list[dict]:
+        d = self.root / "snapshots" / date
+        if not d.is_dir():
+            return []
+        out = []
+        for p in sorted(d.glob("*.json")):
+            try:
+                out.append(json.loads(p.read_text(encoding="utf-8")))
+            except (OSError, json.JSONDecodeError):
+                continue
+        return out

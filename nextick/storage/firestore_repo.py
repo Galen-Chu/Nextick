@@ -86,3 +86,36 @@ class FirestoreRepo:
     def load_predictions(self, date: str) -> dict | None:
         snap = self._db.collection("predictions").document(date).get()
         return snap.to_dict() if snap.exists else None
+
+    # --- 警示（FR-08，§5.3）---
+    def load_rules(self) -> list[dict]:
+        return [s.to_dict() or {} for s in self._db.collection("alert_rules").stream()]
+
+    def save_rule(self, rule: dict) -> dict:
+        self._db.collection("alert_rules").document(rule["id"]).set(rule)
+        return rule
+
+    def delete_rule(self, rule_id: str) -> bool:
+        ref = self._db.collection("alert_rules").document(rule_id)
+        existed = ref.get().exists
+        ref.delete()
+        return existed
+
+    def load_events(self, date: str) -> list[dict]:
+        snap = self._db.collection("alert_events").document(date).get()
+        return (snap.to_dict() or {}).get("events", []) if snap.exists else []
+
+    def append_events(self, date: str, events: list[dict]) -> None:
+        if not events:
+            return
+        ref = self._db.collection("alert_events").document(date)
+        doc = ref.get().to_dict() or {"date": date, "events": []}
+        known = {e["id"] for e in doc["events"]}
+        doc["events"].extend(e for e in events if e["id"] not in known)
+        ref.set(doc)
+
+    # --- 盤中序列（30 分快照，§5.5 bars interval=30m）---
+    def load_day_slots(self, date: str) -> list[dict]:
+        snaps = self._db.collection("snapshots").document(date) \
+            .collection("slots").order_by("slot").stream()
+        return [s.to_dict() or {} for s in snaps]

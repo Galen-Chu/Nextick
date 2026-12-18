@@ -1,20 +1,24 @@
 """FastAPI 服務（§5.5）：Cloud Run 上同時供應 /api/* 與前端靜態檔。
 
-MVP 端點：/api/latest、/api/watchlist、/api/themes、/api/system/status、/api/health。
-bars／indicators／alerts／predictions 屬階段 2–3。
+階段 1：/api/latest、/api/watchlist、/api/themes、/api/system/status、/api/health、/api/config。
+階段 2：/api/securities/{code}/bars|indicators、/api/alerts/rules|events。
+predictions／evaluation 屬階段 3。
 """
 from __future__ import annotations
 
+import datetime as dt
 import json
 import time
+import uuid
 from pathlib import Path
 
-from fastapi import Depends, FastAPI
+from fastapi import Body, Depends, FastAPI, HTTPException
 
 from nextick import __version__
 from nextick.api.auth import build_auth
-from nextick.settings import Settings, build_repo
-from nextick.util import now_tpe
+from nextick.domain.alerts import EOD_KINDS, KIND_LABELS, SNAPSHOT_KINDS
+from nextick.settings import Settings, build_bars, build_repo
+from nextick.util import TPE, date_str, now_tpe
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -69,6 +73,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app = FastAPI(title="NexTick API", version=__version__)
     app.state.settings = settings
     app.state.repo = build_repo(settings)
+    app.state.bars = build_bars(settings)
     app.state.names_cache = SecuritiesNameCache(app.state.repo)
     auth = build_auth(settings)
 
@@ -112,6 +117,105 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 "latest_generated_at": doc.get("generated_at"),
                 "latest_date": doc.get("date"), "latest_slot": doc.get("slot"),
                 "runs": app.state.repo.list_runs(max(1, min(runs, 50)))}
+
+    # ---- 階段 2：個股（§5.5）----
+
+    @app.get("/api/securities/{code}/bars", dependencies=[Depends(auth)])
+    async def securities_bars(code: str, interval: str = "1d", days: int = 60):
+        """interval=1d：官方日 K（真實 OHLCV）；interval=30m：快照顯示價序列
+        （MIS 無每 30 分真實 OHLC，以顯示價＋量差呈現，§5.6 個股頁）。"""
+        if interval not in ("1d", "30m"):
+            raise HTTPException(400, "interval 須為 1d 或 30m")
+        if interval == "1d":
+            return {"code": code, "interval": "1d",
+                    "bars": app.state.bars.load(code, limit=max(1, min(days, 365)))}
+        n_days = max(1, min(days, 10))
+        today = now_tpe().date()
+        points, prev_vol = [], None
+        for back in range(n_days - 1, -1, -1):
+            d = date_str(dt.datetime.combine(today - dt.timedelta(days=back), dt.time(), TPE))
+            for doc in app.state.repo.load_day_slots(d):
+                q = (doc.get("quotes") or {}).get(code) or {}
+                if q.get("price") is None:
+                    continue
+                vol = q.get("cum_volume_lots")
+                points.append({
+                    "t": f"{doc.get('date')}T{doc.get('slot')[:2]}:{doc.get('slot')[2:]}:00+08:00",
+                    "price": q["price"], "price_kind": q.get("price_kind"),
+                    "volume": (vol - prev_vol) if vol is not None and prev_vol is not None else None,
+                    "cum_volume_lots": vol})
+                prev_vol = vol if vol is not None else prev_vol
+        return {"code": code, "interval": "30m", "points": points}
+
+    @app.get("/api/securities/{code}/indicators", dependencies=[Depends(auth)])
+    async def securities_indicators(code: str):
+        """最近一份日線指標（指標自 eod_job 上線起才有；往前找 10 天）。"""
+        today = now_tpe().date()
+        for back in range(10):
+            d = date_str(dt.datetime.combine(today - dt.timedelta(days=back), dt.time(), TPE))
+            doc = app.state.repo.load_indicators(d)
+            if doc and code in doc.get("codes", {}):
+                return {"code": code, "date": d, **doc["codes"][code]}
+            if doc:  # 有文件但沒這檔
+                return {"code": code, "date": d, "ready": False}
+        return {"code": code, "date": None, "ready": False}
+
+    # ---- 階段 2：警示（FR-08）----
+
+    @app.get("/api/alerts/rules", dependencies=[Depends(auth)])
+    async def alerts_rules():
+        return {"rules": app.state.repo.load_rules()}
+
+    @app.post("/api/alerts/rules", dependencies=[Depends(auth)], status_code=201)
+    async def create_alert_rule(rule: dict = Body(...)):
+        kind = str(rule.get("kind") or "")
+        if kind not in SNAPSHOT_KINDS + EOD_KINDS:
+            raise HTTPException(400, f"kind 須為 {'/'.join(SNAPSHOT_KINDS + EOD_KINDS)}")
+        try:
+            value = float(rule.get("value"))
+        except (TypeError, ValueError):
+            raise HTTPException(400, "value 須為數字")
+        doc = {"id": uuid.uuid4().hex[:8], "code": str(rule.get("code") or ""),
+               "kind": kind, "value": value, "note": str(rule.get("note") or ""),
+               "active": True, "created_at": now_tpe().isoformat()}
+        app.state.repo.save_rule(doc)
+        return doc
+
+    @app.put("/api/alerts/rules/{rule_id}", dependencies=[Depends(auth)])
+    async def update_alert_rule(rule_id: str, patch: dict = Body(...)):
+        for r in app.state.repo.load_rules():
+            if r["id"] == rule_id:
+                if "active" in patch:
+                    r["active"] = bool(patch["active"])
+                if "value" in patch:
+                    try:
+                        r["value"] = float(patch["value"])
+                    except (TypeError, ValueError):
+                        raise HTTPException(400, "value 須為數字")
+                if "note" in patch:
+                    r["note"] = str(patch["note"])
+                app.state.repo.save_rule(r)
+                return r
+        raise HTTPException(404, "rule 不存在")
+
+    @app.delete("/api/alerts/rules/{rule_id}", dependencies=[Depends(auth)])
+    async def delete_alert_rule(rule_id: str):
+        if not app.state.repo.delete_rule(rule_id):
+            raise HTTPException(404, "rule 不存在")
+        return {"deleted": rule_id}
+
+    @app.get("/api/alerts/events", dependencies=[Depends(auth)])
+    async def alerts_events(since: str = "", days: int = 3):
+        """最近 N 天的觸發事件（新到舊）；since=ISO 只回之後的（前端輪詢用）。"""
+        today = now_tpe().date()
+        out = []
+        for back in range(max(1, min(days, 30))):
+            d = date_str(dt.datetime.combine(today - dt.timedelta(days=back), dt.time(), TPE))
+            out.extend(app.state.repo.load_events(d))
+        out.sort(key=lambda e: e.get("ts") or "", reverse=True)
+        if since:
+            out = [e for e in out if (e.get("ts") or "") > since]
+        return {"events": out}
 
     dist = ROOT / "frontend" / "dist"
     if dist.is_dir():

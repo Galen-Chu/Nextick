@@ -26,6 +26,7 @@ import uuid
 
 from nextick.adapters import tpex_openapi, twse_openapi
 from nextick.adapters.base import HttpError
+from nextick.domain.alerts import EOD_KINDS, evaluate_eod_rule, triggered_event
 from nextick.domain.indicators import baseline_predict, daily_indicators
 from nextick.jobs.snapshot_job import exit_code, load_watchlist
 from nextick.settings import Settings, build_bars, build_repo
@@ -149,10 +150,31 @@ def run_eod(settings: Settings | None = None, twse_fetch=None, tpex_fetch=None,
     repo.save_indicators(date, indicators_doc)
     repo.save_predictions(date, predictions_doc)
 
+    # 警示評估（FR-08：RSI／KD 交叉等盤後種類）
+    rules = [r for r in repo.load_rules()
+             if r.get("kind") in EOD_KINDS and r.get("active", True)]
+    events = []
+    if rules:
+        already = {e["id"] for e in repo.load_events(date)}
+        names = {c: q.get("name") for c, q in (latest.get("quotes") or {}).items()}
+        for rule in rules:
+            ind = indicators_doc["codes"].get(rule.get("code") or "")
+            if ind and evaluate_eod_rule(rule, ind):
+                val = ((ind.get("rsi14") if rule["kind"].startswith("rsi")
+                        else (ind.get("kd") or {}).get("k")))
+                ev = triggered_event(rule, rule["code"], names.get(rule["code"]), val,
+                                     now.isoformat(), "eod")
+                if ev["id"] not in already:
+                    events.append(ev)
+        repo.append_events(date, events)
+        if events:
+            run["alerts"] = len(events)
+
     status = "partial" if any(not s.get("ok") for s in sources.values()) else "ok"
     return finish(status=status, official=official, bars=written,
                   indicators=len(indicators_doc["codes"]), predictions_ready=ready,
-                  inactive_count=len(inactive), inactive=inactive, sources=sources)
+                  inactive_count=len(inactive), inactive=inactive, sources=sources,
+                  alerts=len(events))
 
 
 def main() -> int:
