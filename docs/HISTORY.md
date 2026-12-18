@@ -51,3 +51,22 @@
 - MIS 逾時 15 → **30 秒**（重試仍 ≤ 1 次、間隔仍 ≥ 1 秒，不違反規則 5）。
 - 每輪上限 30 → **120 秒**。
 - 程式修正交由後續 Agent 處理；本次只更新 Spec（標〔待實作〕）、PLAN、HISTORY。
+
+## 2026-12-18（續）　驗收修正實作（branch `fix/phase1-acceptance`）
+
+依使用者上述裁決完成程式修正，4 個分層 commit（未 push，待核准）：
+
+1. **交易日判斷改用全部批次**（`fix(job)`）：`snapshot_job` 改為一次 `fetch_channels(channels)` 抓完全部批次，
+   再以所有回應判斷交易日；零筆有效資料（無任何 `d`）→ `status=failed`，不可回 `skipped_closed`。
+2. **新增 `partial`／`failed` 狀態**（同上 commit）：任一批重試後仍失敗 → `partial`（失敗批留在 `run.errors`）；
+   結束碼抽成 `exit_code()`，僅 `ok`、`skipped_closed` 為 0（Cloud Run 執行清單可見失敗）。
+3. **MIS 逾時 15 → 30 秒**（`fix(mis)`）：`Fetcher` 預設 30、`MisAdapter(timeout=…)`、`Settings` 預設
+   `NEXTICK_MIS_TIMEOUT=30`、`snapshot_job` 接線；批次 40／間隔 1 秒／重試 1 次不變。
+4. **前端**（`fix(frontend)`）：`SystemPage` 狀態色補 `partial`→warn、`failed`→紅（新增 `.tag.bad`）；
+   耗時目標文案 ≤30s→≤120s、逾時 15→30 秒；補一行狀態意義說明。
+5. **測試**：`FakeMisAdapter` 改為自行分批並新增 `fail_batches` 情境；新增 6 個測試
+   （首批失敗→partial 非休市、partial 沿用 stale、全失敗→failed、零有效資料→failed、結束碼對應、逾時參數 30）。
+   pytest 60 全過、`verify_kit` 全綠、前端 `npm run build` 成功。
+
+**注意**：本次有改前端，重新部署時 `deploy_jobs.sh` **與** `deploy_service.sh` 都要重跑。
+文件同步：Spec 移除全部〔待實作〕並加 §13 紀錄；README 確認表改 `wall_secs` ≤ 120、預期 `ok`；PLAN「下一步」改為待使用者事項。

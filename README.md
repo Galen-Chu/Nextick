@@ -97,7 +97,7 @@ gcloud config set project $PROJECT
 | 環境變數 | `gcloud run services describe nextick --region $REGION --format 'yaml(spec.template.spec.containers[0].env)'` | 5 個 `NEXTICK_*`，email 清單完整 |
 | 登入保護 | 未登入時呼叫 `/api/latest` | 401 |
 | 排程存在 | `gcloud scheduler jobs list --location $REGION` | 有 `nextick-intraday`、ENABLED |
-| 盤中執行 | 交易日 09:00 後看網頁「系統狀態」 | 每輪 `ok`、`wall_secs` ≤ 30 |
+| 盤中執行 | 交易日 09:00 後看網頁「系統狀態」 | 每輪 `ok`（`partial`／`failed` 不算成功）、`wall_secs` ≤ 120 |
 | 費用 | 帳單頁 | 當月 0 元 |
 
 ### 常見問題
