@@ -40,6 +40,8 @@ class Settings:
     gemini_model: str
     drive_folder_id: str        # FR-11；ScheduleReport 資料夾 ID，空字串 → 不連日報
     drive_impersonate: str      # FR-11；Cloud Run 服務帳戶 email（impersonation 用）
+    backfill_months: int        # 歷史日 K 回補月數（手動一次性 Job； 夾 3–24）
+    backfill_pause: float       # 回補請求間隔秒數（夾 ≥0.5，禮儀：地雷 2）
 
     @classmethod
     def from_env(cls) -> "Settings":
@@ -61,6 +63,8 @@ class Settings:
             gemini_model=_env("NEXTICK_GEMINI_MODEL", "gemini-2.5-flash"),
             drive_folder_id=_env("NEXTICK_DRIVE_FOLDER_ID"),
             drive_impersonate=_env("NEXTICK_DRIVE_IMPERSONATE"),
+            backfill_months=min(max(int(_env("NEXTICK_BACKFILL_MONTHS", "12")), 3), 24),
+            backfill_pause=max(float(_env("NEXTICK_BACKFILL_PAUSE", "1.0")), 0.5),
         )
 
 

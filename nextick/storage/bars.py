@@ -29,6 +29,13 @@ class LocalBars:
         bars = merge_bar(self.load(code), bar)
         self._path(code).write_text(json.dumps(bars, ensure_ascii=False), encoding="utf-8")
 
+    def append_many(self, code: str, new_bars: list[dict]) -> None:
+        """整批 upsert（回補用）：讀一次、合併全部、寫一次。"""
+        bars = self.load(code)
+        for bar in new_bars:
+            bars = merge_bar(bars, bar)
+        self._path(code).write_text(json.dumps(bars, ensure_ascii=False), encoding="utf-8")
+
     def load(self, code: str, limit: int | None = None) -> list[dict]:
         p = self._path(code)
         if not p.exists():
@@ -53,6 +60,14 @@ class GcsBars:
         bars = self.load(code)
         self._blob(code).upload_from_string(
             json.dumps(merge_bar(bars, bar), ensure_ascii=False), content_type="application/json")
+
+    def append_many(self, code: str, new_bars: list[dict]) -> None:
+        """整批 upsert（回補用）：1 次下載＋1 次上傳，取代逐筆讀寫。"""
+        bars = self.load(code)
+        for bar in new_bars:
+            bars = merge_bar(bars, bar)
+        self._blob(code).upload_from_string(
+            json.dumps(bars, ensure_ascii=False), content_type="application/json")
 
     def load(self, code: str, limit: int | None = None) -> list[dict]:
         blob = self._blob(code)

@@ -1,0 +1,146 @@
+"""backfill_job（手動一次性）：歷史日 K 回補——讓 FR-10 評估與 FR-14 回測不必等
+日 K 自然累積 105+ 個交易日（§6 資料累積閘門）。
+
+來源（adapters/history_quotes.py，2026-12-18 實測釘住）：
+- 上市 67 檔 × N 月：TWSE STOCK_DAY（個股月表，量＝股數）
+- 上櫃 34 檔 × N 月：TPEX tradingStock（個股月表，量＝張數 ×1000）
+
+禮儀與失敗處理（地雷 2、TASK-Schedule 307 教訓）：
+- 請求間隔 ≥ NEXTICK_BACKFILL_PAUSE（預設 1.0 秒，夾 ≥0.5）；
+- 失敗退避 20×attempt 秒重試 ≤2，仍失敗 → **停止該來源本輪**（不換手法規避），
+  已取得的月份照常落地（冪等，重跑續補）；
+- 當日列不寫入（今天的官方收盤由 eod_job 擁有，避免盤中執行時抓到未定案值）。
+
+市場別取自 securities（第一次 snapshot/eod 後才有；缺的代號跳過並記錄）。
+執行：python -m nextick.jobs.backfill_job（月份數 NEXTICK_BACKFILL_MONTHS，預設 12）。
+狀態：ok（無錯誤）／partial（某來源中停）／failed（一筆都沒寫入）。結束碼同 §5.4。
+"""
+from __future__ import annotations
+
+import datetime as dt
+import json
+import sys
+import time
+import uuid
+
+from nextick.adapters.base import HttpError
+from nextick.adapters.history_quotes import fetch_tpex_month, fetch_twse_month
+from nextick.jobs.snapshot_job import exit_code, load_watchlist
+from nextick.settings import Settings, build_bars, build_repo
+from nextick.util import date_str, now_tpe
+
+RETRIES = 2           # 失敗重試上限（退避 20×attempt 秒）
+BACKOFF_BASE = 20.0
+TREND_GATE_SESSIONS = 65   # §6：趨勢判定所需最少交易日（低於此的代號在摘要列出）
+
+
+def month_starts(now: dt.datetime, months: int) -> list[str]:
+    """最近 months 個月（含當月），舊→新，格式 YYYYMM。"""
+    out = []
+    y, m = now.year, now.month
+    for _ in range(months):
+        out.append(f"{y:04d}{m:02d}")
+        m -= 1
+        if m == 0:
+            y, m = y - 1, 12
+    return list(reversed(out))
+
+
+def _fetch_with_retry(fetch, code: str, ym: str, sleeper, log) -> list[dict]:
+    """退避重試（20×attempt 秒）；重試後仍失敗拋 HttpError 由呼叫者停止該來源。"""
+    for attempt in range(RETRIES + 1):
+        if attempt:
+            sleeper(BACKOFF_BASE * attempt)
+            log(f"  回補失敗退避重試（{attempt}/{RETRIES}）：{code} {ym}")
+        try:
+            return fetch(code, ym)
+        except HttpError:
+            if attempt == RETRIES:
+                raise
+    return []  # unreachable
+
+
+def run_backfill(settings: Settings | None = None, months: int | None = None,
+                 twse_fetch=None, tpex_fetch=None, repo=None, bars=None,
+                 sleeper=time.sleep, now: dt.datetime | None = None, log=print) -> dict:
+    settings = settings or Settings.from_env()
+    now = now or now_tpe()
+    months = months or settings.backfill_months
+    twse_fetch = twse_fetch or fetch_twse_month
+    tpex_fetch = tpex_fetch or fetch_tpex_month
+    repo = repo or build_repo(settings)
+    bars = bars or build_bars(settings)
+    today = date_str(now)
+    yms = month_starts(now, months)
+
+    watchlist = load_watchlist(settings.watchlist_path)
+    codes = watchlist["unique_codes"]
+    securities = repo.load_securities()
+    market_of = {c: (securities.get(c) or {}).get("market") for c in codes}
+    no_market = [c for c in codes if market_of[c] not in ("tse", "otc")]
+    if no_market:
+        log(f"  {len(no_market)} 檔沒有市場別（securities 尚未建立）→ 跳過："
+            f"請先跑一次 snapshot_job/eod_job。")
+
+    run = {"run_id": f"{today}-backfill-{uuid.uuid4().hex[:8]}", "kind": "backfill",
+           "date": today, "months": months, "started_at": now.isoformat(),
+           "errors": [], "skipped_no_market": len(no_market)}
+    t0 = time.monotonic()
+    total_written = 0
+
+    for source, fetch, members in (
+            ("twse", twse_fetch, [c for c in codes if market_of[c] == "tse"]),
+            ("tpex", tpex_fetch, [c for c in codes if market_of[c] == "otc"])):
+        if not members:
+            continue
+        stop_reason = None
+        per_source = {"codes": len(members), "bars": 0, "months_done": 0}
+        for code in members:
+            new_bars: list[dict] = []
+            for i, ym in enumerate(yms):
+                if i:
+                    sleeper(settings.backfill_pause)
+                try:
+                    rows = _fetch_with_retry(fetch, code, ym, sleeper, log)
+                except HttpError as e:
+                    stop_reason = {"source": source, "code": code, "ym": ym,
+                                   "status": e.status, "error": str(e)}
+                    run["errors"].append({"step": source, **stop_reason})
+                    break
+                new_bars.extend(b for b in rows if b["date"] != today)
+                per_source["months_done"] += 1
+            if stop_reason:
+                break
+            if new_bars:
+                bars.append_many(code, new_bars)
+                per_source["bars"] += len(new_bars)
+                total_written += len(new_bars)
+        run[source] = per_source
+        if stop_reason:
+            log(f"  {source} 來源中停（{stop_reason['code']} {stop_reason['ym']}："
+                f"{stop_reason['error']}）；已取得的資料照常落地，重跑續補。")
+
+    below = sorted(c for c in codes
+                   if c not in no_market and len(bars.load(c)) < TREND_GATE_SESSIONS)
+    run["below_trend_gate"] = len(below)
+    status = "failed" if total_written == 0 else ("partial" if run["errors"] else "ok")
+    run.update(status=status, bars_added=total_written,
+               finished_at=now_tpe().isoformat(),
+               wall_secs=round(time.monotonic() - t0, 2))
+    repo.save_run(run)
+    log("NEX_RUN " + json.dumps({k: run[k] for k in
+         ("run_id", "kind", "status", "bars_added", "below_trend_gate", "wall_secs")
+         if k in run}, ensure_ascii=False))
+    if below:
+        log(f"  提醒：{len(below)} 檔日 K 未達 {TREND_GATE_SESSIONS} 個交易日"
+            f"（趨勢預測仍為 null）：{', '.join(below[:10])}"
+            + ("…" if len(below) > 10 else ""))
+    return run
+
+
+def main() -> int:
+    return exit_code(run_backfill()["status"])
+
+
+if __name__ == "__main__":
+    sys.exit(main())
