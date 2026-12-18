@@ -150,3 +150,49 @@ class TestFailures:
         run = run_eod(settings, twse_fetch=lambda: {}, tpex_fetch=lambda: {},
                       repo=repo, bars=bars, now=EOD_NOW, log=lambda *_: None)
         assert run["status"] == "skipped_closed"
+
+
+class TestIndicatorsAndPredictions:
+    """§5.4 步驟 3–4：日線指標＋RSI → indicators/{date}；基準預測 → predictions/{date}。"""
+
+    def seed_history(self, bars, code, days=80, base=20.0):
+        d0 = dt.date(2026, 9, 19)  # 80 個日曆日 → 20261207，eod 當日（1215）再追加
+        for i in range(days):
+            c = base + 0.35 * i + (1.7 if i % 3 == 0 else -0.3)
+            bars.append(code, {"date": (d0 + dt.timedelta(days=i)).strftime("%Y%m%d"),
+                               "open": c - 0.5, "high": c + 1.5, "low": c - 1.5,
+                               "close": c, "volume": 1000.0 + (i % 7) * 10})
+
+    def test_writes_indicators_and_predictions(self, settings, market_map, traded):
+        bars = LocalBars(settings.data_dir / "bars")
+        self.seed_history(bars, "2330")
+        self.seed_history(bars, "3081")
+        daily = bar_map(market_map, price=123.5)
+        twse, tpex = split_by_market(daily, market_map)
+        run = run_eod(settings, twse_fetch=lambda: twse, tpex_fetch=lambda: tpex,
+                      repo=traded, bars=bars, now=EOD_NOW, log=lambda *_: None)
+        assert run["status"] == "ok"
+        assert run["indicators"] == len(daily)  # 有 bars 的都算（今日剛追加）
+        assert run["predictions_ready"] == 2    # 只有種了 80 天歷史的兩檔有方向
+
+        ind = traded.load_indicators(TRADING_DATE)
+        assert ind["date"] == TRADING_DATE and ind["codes"]["2330"]["rsi14"] is not None
+        assert ind["codes"]["2330"]["ma_arrangement"] in ("多頭排列", "空頭排列", "站上月線", "跌破月線")
+        assert ind["codes"]["2330"]["trend"] is not None
+
+        pred = traded.load_predictions(TRADING_DATE)
+        assert pred["model"] == "baseline_v1"
+        p2330 = pred["predictions"]["2330"]
+        assert p2330["direction"] in ("up", "down", "flat")
+        assert p2330["entry_light"] in ("buy", "hold", "sell")
+        # 沒種歷史的代號：honest null（§6——不足 65 日不捏造）
+        p6590 = pred["predictions"]["6590"]
+        assert p6590["direction"] is None and p6590["reason"] == "history_too_short"
+
+    def test_indicators_absent_when_eod_fails(self, settings, market_map, traded):
+        bars = LocalBars(settings.data_dir / "bars")
+        run = run_eod(settings, twse_fetch=failing(), tpex_fetch=failing(),
+                      repo=traded, bars=bars, now=EOD_NOW, log=lambda *_: None)
+        assert run["status"] == "failed"
+        assert traded.load_indicators(TRADING_DATE) is None
+        assert traded.load_predictions(TRADING_DATE) is None

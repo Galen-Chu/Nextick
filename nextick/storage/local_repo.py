@@ -68,3 +68,16 @@ class LocalRepo:
     def save_themes_if_absent(self, watchlist: dict) -> None:
         if not (self.root / "themes.json").exists():
             self._write("themes.json", watchlist["themes"])
+
+    # --- 指標與預測（階段 2，§5.3）---
+    def save_indicators(self, date: str, doc: dict) -> None:
+        self._write(f"indicators/{date}.json", doc)
+
+    def load_indicators(self, date: str) -> dict | None:
+        return self._read(f"indicators/{date}.json", None)
+
+    def save_predictions(self, date: str, doc: dict) -> None:
+        self._write(f"predictions/{date}.json", doc)
+
+    def load_predictions(self, date: str) -> dict | None:
+        return self._read(f"predictions/{date}.json", None)

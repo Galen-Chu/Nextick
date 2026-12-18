@@ -86,3 +86,9 @@ class TestWrites:
         latest_doc = batch.sets[1][1]
         assert snap_doc["expireAt"] == expire_at("20261218")
         assert "expireAt" not in latest_doc  # latest 不過期（永遠指向最新）
+
+    def test_indicators_and_predictions_paths(self, repo):
+        repo, db = repo
+        repo.save_indicators("20261218", {"date": "20261218"})
+        repo.save_predictions("20261218", {"model": "baseline_v1"})
+        assert [p for p, _ in db.writes] == ["indicators/20261218", "predictions/20261218"]

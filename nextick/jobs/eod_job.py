@@ -5,7 +5,9 @@
 2. 日 K 追加到 bars/daily/{code}.json（GCS／local，冪等）。
 3. 代號核對：觀察清單不在兩份清單 → `securities.active=false`（不自動替換代號）；
    來源失敗的市場不據此判失效（規則 3：不捏造）。
-4. （階段 2 後續）日線指標＋RSI(14)；基準模型預測寫入 predictions/{YYYYMMDD}（§11 已裁決提前）。
+4. 日線指標＋RSI(14)寫入 `indicators/{YYYYMMDD}`；基準模型（六票趨勢 × KD 時機）
+   每日預測寫入 `predictions/{YYYYMMDD}`（§11 裁決提前；趨勢需 ≥65 個交易日 bars，
+   上線初期 direction 為 null——honest，不捏造）。
 
 交易日判斷：以「今日有快照」為準——latest 日期非今日 → `skipped_closed`
 （當日 snapshot 全失敗也會走到這裡，失敗已在 system_runs 留痕，fail-visible）。
@@ -24,6 +26,7 @@ import uuid
 
 from nextick.adapters import tpex_openapi, twse_openapi
 from nextick.adapters.base import HttpError
+from nextick.domain.indicators import baseline_predict, daily_indicators
 from nextick.jobs.snapshot_job import exit_code, load_watchlist
 from nextick.settings import Settings, build_bars, build_repo
 from nextick.util import date_str, now_tpe, slot_str
@@ -129,8 +132,26 @@ def run_eod(settings: Settings | None = None, twse_fetch=None, tpex_fetch=None,
                                "volume": bar["volume"]})
             written += 1
 
+    # 日線指標＋基準預測（§5.4 步驟 3–4；預測提前為 §11 2026-12-18 裁決）
+    indicators_doc = {"date": date, "generated_at": now.isoformat(), "codes": {}}
+    predictions_doc = {"date": date, "model": "baseline_v1",
+                       "generated_at": now.isoformat(), "predictions": {}}
+    ready = 0
+    for code in codes:
+        hist = bars.load(code)
+        if not hist:
+            continue
+        indicators_doc["codes"][code] = daily_indicators(hist)
+        pred = baseline_predict(hist)
+        predictions_doc["predictions"][code] = pred
+        if pred.get("direction") is not None:
+            ready += 1
+    repo.save_indicators(date, indicators_doc)
+    repo.save_predictions(date, predictions_doc)
+
     status = "partial" if any(not s.get("ok") for s in sources.values()) else "ok"
     return finish(status=status, official=official, bars=written,
+                  indicators=len(indicators_doc["codes"]), predictions_ready=ready,
                   inactive_count=len(inactive), inactive=inactive, sources=sources)
 
 

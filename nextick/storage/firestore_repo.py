@@ -71,3 +71,18 @@ class FirestoreRepo:
         for t in watchlist["themes"]:
             if t["id"] not in existing:
                 col.document(t["id"]).set(t)
+
+    # --- 指標與預測（階段 2，§5.3）---
+    def save_indicators(self, date: str, doc: dict) -> None:
+        self._db.collection("indicators").document(date).set(doc)
+
+    def load_indicators(self, date: str) -> dict | None:
+        snap = self._db.collection("indicators").document(date).get()
+        return snap.to_dict() if snap.exists else None
+
+    def save_predictions(self, date: str, doc: dict) -> None:
+        self._db.collection("predictions").document(date).set(doc)
+
+    def load_predictions(self, date: str) -> dict | None:
+        snap = self._db.collection("predictions").document(date).get()
+        return snap.to_dict() if snap.exists else None
