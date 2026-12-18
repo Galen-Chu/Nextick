@@ -3,7 +3,7 @@ import { fmtDateTime, kindLabel } from '../format';
 import type { PriceKind } from '../types';
 
 const statusBadge: Record<string, string> = {
-  ok: 'ok', skipped_closed: 'dim', blocked: 'warn',
+  ok: 'ok', skipped_closed: 'dim', blocked: 'warn', partial: 'warn', failed: 'bad',
 };
 
 function kindsText(kinds: Record<string, number> | undefined): string {
@@ -18,7 +18,7 @@ export default function SystemPage({ status }: { status: SystemStatus | null }) 
     <section>
       <div className="stat-row">
         <div className="stat"><div className="num sm">{last ? last.status : '—'}</div><div>最近一輪狀態</div></div>
-        <div className="stat"><div className="num sm">{last?.wall_secs != null ? `${last.wall_secs}s` : '—'}</div><div>一輪耗時（目標 ≤30s）</div></div>
+        <div className="stat"><div className="num sm">{last?.wall_secs != null ? `${last.wall_secs}s` : '—'}</div><div>一輪耗時（目標 ≤120s）</div></div>
         <div className="stat"><div className="num sm">{last ? `${last.priced ?? 0}/${last.resolved ?? 0}` : '—'}</div><div>有價／解析檔數</div></div>
         <div className="stat"><div className="num sm">{last?.mis_blocked ?? 0}</div><div>MIS 被擋次數</div></div>
         <div className="stat wide">最新快照：{fmtDateTime(status?.latest_generated_at)}（{status?.latest_date ?? '—'} {status?.latest_slot ?? ''}）</div>
@@ -49,7 +49,8 @@ export default function SystemPage({ status }: { status: SystemStatus | null }) 
       </div>
 
       <div className="notes">
-        <p>· 盤中資料來源：證交所基本市況網站 MIS（唯一來源）。批次 40、間隔 1 秒、逾時 15 秒、重試 1 次；403/429 立即停止該輪並保留上一筆快照（顯示「延遲」）。</p>
+        <p>· 盤中資料來源：證交所基本市況網站 MIS（唯一來源）。批次 40、間隔 1 秒、逾時 30 秒、重試 1 次；403/429 立即停止該輪並保留上一筆快照（顯示「延遲」）。</p>
+        <p>· 狀態：ok 全數取得；partial 部分批次失敗（沿用上一筆、標「延遲」，驗收不算成功）；failed 一筆都沒抓到；blocked 被 403/429；skipped_closed 休市。</p>
         <p>· 排程：Cloud Scheduler 於交易日 09:00–13:30 每 30 分鐘觸發一次（每日 10 次）；14:40 盤後作業屬階段 2。</p>
         <p>· 警示的瀏覽器通知屬階段 2：通知只在頁面開啟時有效。</p>
         <p>· 指標與模型結果僅供參考，不構成投資建議。</p>
