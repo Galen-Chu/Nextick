@@ -3,6 +3,7 @@ import datetime as dt
 
 import pytest
 
+from nextick.adapters import tpex_openapi, twse_openapi
 from nextick.adapters.base import HttpError
 from nextick.jobs.eod_job import run_eod
 from nextick.jobs.snapshot_job import exit_code, run_snapshot
@@ -14,6 +15,15 @@ from fakes import NOW, FakeMisAdapter
 
 TRADING_DATE = "20261215"
 EOD_NOW = dt.datetime(2026, 12, 15, 14, 40, 0, tzinfo=TPE)
+
+
+@pytest.fixture(autouse=True)
+def _offline_fundamentals(monkeypatch):
+    """基本面四來源的預設 fetcher 一律換空 map——測試不打真實 OpenAPI。"""
+    for mod, names in ((twse_openapi, ("fetch_valuation", "fetch_monthly_revenue")),
+                       (tpex_openapi, ("fetch_valuation", "fetch_monthly_revenue"))):
+        for name in names:
+            monkeypatch.setattr(mod, name, lambda *a, **k: {})
 
 
 def failing(status: int = 0, msg: str = "TimeoutError"):
@@ -250,16 +260,74 @@ class TestPhase3Steps:
     def test_fundamentals_written_best_effort(self, settings, market_map, traded):
         bars = LocalBars(settings.data_dir / "bars")
         kw = self.base_kw(settings, market_map, traded, bars)
-        val = {"2330": {"yield_rate": 1.85, "per": 28.3, "pbr": 6.12, "eps": 9.58}}
+        val = {"2330": {"yield_rate": 1.05, "per": 21.27, "pbr": 7.75},
+               "9999": {"per": 10.0}}  # 9999 不在觀察清單 → 不保留
         run = run_eod(valuation_fetch=lambda: val, **kw)
         assert run["status"] == "ok"
         doc = traded.load_fundamentals(TRADING_DATE)
         assert set(doc["codes"]) == {"2330"}  # 只留觀察清單內
+        assert run["fundamentals"] == 1
+
+    def test_fundamentals_merge_markets_and_revenue(self, settings, market_map, traded):
+        """上市估值＋上櫃估值＋月營收四來源合併進同一份 fundamentals/{date}。"""
+        bars = LocalBars(settings.data_dir / "bars")
+        kw = self.base_kw(settings, market_map, traded, bars)
+        val_t = {"2330": {"yield_rate": 1.05, "per": 21.27, "pbr": 7.75}}
+        val_o = {"3081": {"yield_rate": 2.46, "per": 16.06, "pbr": 1.29, "dividend": 3.5}}
+        rev = {"2330": {"revenue_month": "2026-11", "revenue": 561906541.0,
+                        "revenue_yoy_pct": 63.53, "revenue_cum_yoy_pct": 38.04}}
+        run = run_eod(valuation_fetch=lambda: val_t, tpex_valuation_fetch=lambda: val_o,
+                      revenue_fetch=lambda: rev, **kw)
+        assert run["status"] == "ok" and run["fundamentals"] == 2
+        codes = traded.load_fundamentals(TRADING_DATE)["codes"]
+        assert codes["2330"]["per"] == 21.27 and codes["2330"]["revenue"] == 561906541.0
+        assert codes["2330"]["revenue_month"] == "2026-11"
+        assert codes["3081"]["dividend"] == 3.5 and "revenue" not in codes["3081"]
 
     def test_fundamentals_failure_non_fatal(self, settings, market_map, traded):
         bars = LocalBars(settings.data_dir / "bars")
         run = run_eod(valuation_fetch=failing(503, "err"),
                       **self.base_kw(settings, market_map, traded, bars))
         assert run["status"] == "ok"  # best-effort：不影響本輪
-        assert any(e.get("step") == "fundamentals" for e in run["errors"])
+        assert any(e.get("step") == "fundamentals_twse" for e in run["errors"])
         assert traded.load_fundamentals(TRADING_DATE) is None
+
+    def test_revenue_failure_keeps_valuation(self, settings, market_map, traded):
+        bars = LocalBars(settings.data_dir / "bars")
+        val = {"2330": {"yield_rate": 1.05, "per": 21.27, "pbr": 7.75}}
+        run = run_eod(valuation_fetch=lambda: val, revenue_fetch=failing(),
+                      **self.base_kw(settings, market_map, traded, bars))
+        assert run["status"] == "ok"
+        assert any(e.get("step") == "revenue_twse" for e in run["errors"])
+        codes = traded.load_fundamentals(TRADING_DATE)["codes"]
+        assert codes["2330"]["per"] == 21.27
+
+    # ---- FR-11：TASK-Schedule 日報的 Drive 連結 ----
+
+    def test_daily_report_link_in_report(self, settings, market_map, traded):
+        bars = LocalBars(settings.data_dir / "bars")
+        link = {"name": "台股趨勢日報-20261215.pdf",
+                "url": "https://drive.google.com/file/d/abc/view",
+                "modified": "2026-12-15T15:02:00.000Z"}
+        run = run_eod(drive_fn=lambda: link,
+                      **self.base_kw(settings, market_map, traded, bars))
+        assert run["status"] == "ok"
+        assert traded.load_report(TRADING_DATE)["daily_report"] == link
+
+    def test_daily_report_failure_non_fatal(self, settings, market_map, traded):
+        bars = LocalBars(settings.data_dir / "bars")
+
+        def broken():
+            raise HttpError(403, "forbidden")
+        run = run_eod(drive_fn=broken,
+                      **self.base_kw(settings, market_map, traded, bars))
+        assert run["status"] == "ok"  # 日報失敗不讓 eod 失敗
+        assert any(e.get("step") == "daily_report" for e in run["errors"])
+        assert "daily_report" not in traded.load_report(TRADING_DATE)
+
+    def test_no_drive_config_no_link(self, settings, market_map, traded):
+        """settings.drive_folder_id 為空（conftest 預設）→ 不接 Drive、摘要照存。"""
+        bars = LocalBars(settings.data_dir / "bars")
+        run = run_eod(**self.base_kw(settings, market_map, traded, bars))
+        assert run["status"] == "ok"
+        assert "daily_report" not in traded.load_report(TRADING_DATE)

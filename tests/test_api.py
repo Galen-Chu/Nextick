@@ -40,7 +40,8 @@ class TestApi:
                            auth_mode="google", allowed_emails=("a@b.c",),
                            google_client_id="xxx.apps.googleusercontent.com",
                            mis_batch=40, mis_pause=1.0, mis_timeout=30, mis_retries=1,
-                           gcs_bucket="", gemini_key="", gemini_model="gemini-2.5-flash")
+                           gcs_bucket="", gemini_key="", gemini_model="gemini-2.5-flash",
+                           drive_folder_id="", drive_impersonate="")
         app = create_app(s)
         with TestClient(app) as c:
             r = c.get("/api/config")
@@ -148,7 +149,8 @@ class TestAuthGate:
                            auth_mode="google", allowed_emails=("a@b.c",),
                            google_client_id="xxx.apps.googleusercontent.com",
                            mis_batch=40, mis_pause=1.0,
-                           mis_timeout=30, mis_retries=1, gcs_bucket="", gemini_key="", gemini_model="gemini-2.5-flash")
+                           mis_timeout=30, mis_retries=1, gcs_bucket="", gemini_key="", gemini_model="gemini-2.5-flash",
+                           drive_folder_id="", drive_impersonate="")
         app = create_app(s)
         with TestClient(app) as c:
             assert c.get("/api/latest").status_code == 401
@@ -160,7 +162,8 @@ class TestAuthGate:
                            watchlist_path=settings.watchlist_path, gcp_project="",
                            auth_mode="google", allowed_emails=("a@b.c",),
                            google_client_id="", mis_batch=40, mis_pause=1.0,
-                           mis_timeout=30, mis_retries=1, gcs_bucket="", gemini_key="", gemini_model="gemini-2.5-flash")
+                           mis_timeout=30, mis_retries=1, gcs_bucket="", gemini_key="", gemini_model="gemini-2.5-flash",
+                           drive_folder_id="", drive_impersonate="")
         app = create_app(s)
         with TestClient(app) as c:
             r = c.get("/api/latest")
@@ -309,10 +312,14 @@ class TestPhase3Api:
         from nextick.util import date_str, now_tpe
         repo.save_fundamentals(date_str(now_tpe()), {
             "date": date_str(now_tpe()),
-            "codes": {"2330": {"yield_rate": 1.85, "per": 28.3, "pbr": 6.12, "eps": 9.58}}})
+            "codes": {"2330": {"yield_rate": 1.85, "per": 28.3, "pbr": 6.12,
+                               "revenue": 561906541.0, "revenue_month": "2026-11",
+                               "revenue_yoy_pct": 63.5}}})
         with TestClient(app) as c:
             r = c.get("/api/securities/2330/fundamentals")
         assert r.json()["yield_rate"] == 1.85
+        assert r.json()["revenue"] == 561906541.0
+        assert r.json()["revenue_month"] == "2026-11"
         r2 = c.get("/api/securities/3081/fundamentals")  # 沒資料的代號
         assert r2.json().get("yield_rate") is None
 

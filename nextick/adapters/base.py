@@ -29,10 +29,13 @@ class MisBlocked(AdapterError):
         super().__init__(status, msg)
 
 
-def http_get_json(url: str, timeout: int = 30):
+def http_get_json(url: str, timeout: int = 30, headers: dict | None = None):
     """GET → (json, 耗時秒)。給盤後 OpenAPI 等「拿一次就走」的來源用；
-    失敗一律 HttpError（含逾時、非 JSON）。"""
-    req = urllib.request.Request(url, headers={"User-Agent": UA, "Accept": "application/json"})
+    失敗一律 HttpError（含逾時、非 JSON）。headers 可疊 Bearer 等（FR-11 Drive）。"""
+    hdrs = {"User-Agent": UA, "Accept": "application/json"}
+    if headers:
+        hdrs.update(headers)
+    req = urllib.request.Request(url, headers=hdrs)
     t0 = time.monotonic()
     try:
         with urllib.request.urlopen(req, timeout=timeout) as resp:

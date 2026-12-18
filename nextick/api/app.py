@@ -188,7 +188,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @app.get("/api/securities/{code}/fundamentals", dependencies=[Depends(auth)])
     async def securities_fundamentals(code: str):
-        """最近一份上市估值（FR-13：殖利率／PER／PBR／EPS；上櫃待補）。"""
+        """最近一份基本面（FR-13：上市／上櫃估值＋月營收；缺項待補）。"""
         today = now_tpe().date()
         for back in range(10):
             d = date_str(dt.datetime.combine(today - dt.timedelta(days=back), dt.time(), TPE))

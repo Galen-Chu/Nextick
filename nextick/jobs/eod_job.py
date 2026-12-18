@@ -9,8 +9,10 @@
    每日預測寫入 `predictions/{YYYYMMDD}`（§11 裁決提前；趨勢需 ≥65 個交易日 bars，
    上線初期 direction 為 null——honest，不捏造）。
 5. 題材摘要寫 `reports/{YYYYMMDD}`（FR-12：Gemini 優先、缺 key／失敗退確定性樣板；
-   以官方收盤重算的題材強弱為本）。上市估值寫 `fundamentals/{YYYYMMDD}`
-   （FR-13：殖利率／PER／PBR／EPS；上櫃來源待補，best-effort 不影響狀態）。
+   以官方收盤重算的題材強弱為本），並附 TASK-Schedule 日報的 Drive 連結（FR-11：
+   有設定 NEXTICK_DRIVE_FOLDER_ID 時取資料夾內最近檔案；失敗只記錄、不加連結）。
+   基本面寫 `fundamentals/{YYYYMMDD}`（FR-13：上市估值 BWIBBU_ALL＋上櫃估值 peratio
+   ＋上市／上櫃月營收 t187ap05，四來源各自 best-effort，不影響狀態）。
 
 交易日判斷：以「今日有快照」為準——latest 日期非今日 → `skipped_closed`
 （當日 snapshot 全失敗也會走到這裡，失敗已在 system_runs 留痕，fail-visible）。
@@ -30,7 +32,9 @@ from functools import partial
 
 from nextick.adapters import tpex_openapi, twse_openapi
 from nextick.adapters.base import HttpError
+from nextick.adapters.google_drive import default_token, latest_report_link
 from nextick.domain.alerts import EOD_KINDS, evaluate_eod_rule, triggered_event
+from nextick.domain.fundamentals import merge_fundamentals
 from nextick.domain.indicators import baseline_predict, daily_indicators
 from nextick.domain.report import gemini_summary, template_summary
 from nextick.domain.themes import theme_strengths
@@ -41,13 +45,20 @@ from nextick.util import date_str, now_tpe, slot_str
 
 def run_eod(settings: Settings | None = None, twse_fetch=None, tpex_fetch=None,
             valuation_fetch=None, gemini_fn=None, repo=None, bars=None,
-            now: dt.datetime | None = None, log=print) -> dict:
+            tpex_valuation_fetch=None, revenue_fetch=None, revenue_otc_fetch=None,
+            drive_fn=None, now: dt.datetime | None = None, log=print) -> dict:
     settings = settings or Settings.from_env()
     now = now or now_tpe()
     date = date_str(now)
     twse_fetch = twse_fetch or twse_openapi.fetch_daily
     tpex_fetch = tpex_fetch or tpex_openapi.fetch_daily
     valuation_fetch = valuation_fetch or twse_openapi.fetch_valuation
+    tpex_valuation_fetch = tpex_valuation_fetch or tpex_openapi.fetch_valuation
+    revenue_fetch = revenue_fetch or twse_openapi.fetch_monthly_revenue
+    revenue_otc_fetch = revenue_otc_fetch or tpex_openapi.fetch_monthly_revenue
+    if drive_fn is None and settings.drive_folder_id:
+        drive_fn = lambda: latest_report_link(   # noqa: E731 —— 保持簽名單純
+            settings.drive_folder_id, default_token(settings.drive_impersonate))
     repo = repo or build_repo(settings)
     bars = bars or build_bars(settings)
     watchlist = load_watchlist(settings.watchlist_path)
@@ -194,23 +205,40 @@ def run_eod(settings: Settings | None = None, twse_fetch=None, tpex_fetch=None,
     except Exception as e:
         run["errors"].append({"step": "report", "error": f"gemini 退回樣板：{e}"})
         summary = template_summary(themes, date)
-    repo.save_report(date, {"date": date, "generated_at": now.isoformat(),
-                            "model": report_model, "summary": summary})
+    # TASK-Schedule 日報連結（FR-11）：best-effort——失敗只記錄，摘要照存
+    daily_report = None
+    if drive_fn is not None:
+        try:
+            daily_report = drive_fn()
+        except Exception as e:
+            run["errors"].append({"step": "daily_report", "error": str(e)})
+    report_doc = {"date": date, "generated_at": now.isoformat(),
+                  "model": report_model, "summary": summary}
+    if daily_report:
+        report_doc["daily_report"] = daily_report
+    repo.save_report(date, report_doc)
 
-    # 基本面（FR-13）：best-effort，來源失敗只記錄、不影響本輪狀態
-    try:
-        valuation = valuation_fetch()
-        repo.save_fundamentals(date, {
-            "date": date, "generated_at": now.isoformat(),
-            "codes": {c: valuation[c] for c in codes if c in valuation}})
-    except HttpError as e:
-        run["errors"].append({"step": "fundamentals", "status": e.status, "error": str(e)})
+    # 基本面（FR-13）：四來源（上市估值／上櫃估值／上市月營收／上櫃月營收）
+    # 各自 best-effort——單一來源失敗只記錄，其餘照存，不影響本輪狀態
+    fund_maps: list[dict[str, dict]] = []
+    for src_name, fn in (("fundamentals_twse", valuation_fetch),
+                         ("fundamentals_tpex", tpex_valuation_fetch),
+                         ("revenue_twse", revenue_fetch),
+                         ("revenue_tpex", revenue_otc_fetch)):
+        try:
+            fund_maps.append(fn())
+        except HttpError as e:
+            run["errors"].append({"step": src_name, "status": e.status, "error": str(e)})
+    merged = merge_fundamentals(codes, *fund_maps)
+    if merged:
+        repo.save_fundamentals(date, {"date": date, "generated_at": now.isoformat(),
+                                      "codes": merged})
 
     status = "partial" if any(not s.get("ok") for s in sources.values()) else "ok"
     return finish(status=status, official=official, bars=written,
                   indicators=len(indicators_doc["codes"]), predictions_ready=ready,
                   inactive_count=len(inactive), inactive=inactive, sources=sources,
-                  alerts=len(events), report=report_model)
+                  alerts=len(events), report=report_model, fundamentals=len(merged))
 
 
 def main() -> int:

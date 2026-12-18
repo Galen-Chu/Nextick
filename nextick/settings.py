@@ -38,6 +38,8 @@ class Settings:
     gcs_bucket: str             # bars 用；空字串 → f"{gcp_project}-nextick"
     gemini_key: str             # FR-12；空字串 → 樣板摘要（金鑰不進版控/前端，規則 6）
     gemini_model: str
+    drive_folder_id: str        # FR-11；ScheduleReport 資料夾 ID，空字串 → 不連日報
+    drive_impersonate: str      # FR-11；Cloud Run 服務帳戶 email（impersonation 用）
 
     @classmethod
     def from_env(cls) -> "Settings":
@@ -57,6 +59,8 @@ class Settings:
             gcs_bucket=_env("NEXTICK_GCS_BUCKET"),
             gemini_key=_env("NEXTICK_GEMINI_KEY"),
             gemini_model=_env("NEXTICK_GEMINI_MODEL", "gemini-2.5-flash"),
+            drive_folder_id=_env("NEXTICK_DRIVE_FOLDER_ID"),
+            drive_impersonate=_env("NEXTICK_DRIVE_IMPERSONATE"),
         )
 
 
