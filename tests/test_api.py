@@ -39,7 +39,8 @@ class TestApi:
                            watchlist_path=settings.watchlist_path, gcp_project="",
                            auth_mode="google", allowed_emails=("a@b.c",),
                            google_client_id="xxx.apps.googleusercontent.com",
-                           mis_batch=40, mis_pause=1.0, mis_timeout=30, mis_retries=1)
+                           mis_batch=40, mis_pause=1.0, mis_timeout=30, mis_retries=1,
+                           gcs_bucket="")
         app = create_app(s)
         with TestClient(app) as c:
             r = c.get("/api/config")
@@ -147,7 +148,7 @@ class TestAuthGate:
                            auth_mode="google", allowed_emails=("a@b.c",),
                            google_client_id="xxx.apps.googleusercontent.com",
                            mis_batch=40, mis_pause=1.0,
-                           mis_timeout=30, mis_retries=1)
+                           mis_timeout=30, mis_retries=1, gcs_bucket="")
         app = create_app(s)
         with TestClient(app) as c:
             assert c.get("/api/latest").status_code == 401
@@ -159,7 +160,7 @@ class TestAuthGate:
                            watchlist_path=settings.watchlist_path, gcp_project="",
                            auth_mode="google", allowed_emails=("a@b.c",),
                            google_client_id="", mis_batch=40, mis_pause=1.0,
-                           mis_timeout=30, mis_retries=1)
+                           mis_timeout=30, mis_retries=1, gcs_bucket="")
         app = create_app(s)
         with TestClient(app) as c:
             r = c.get("/api/latest")

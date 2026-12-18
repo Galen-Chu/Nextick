@@ -1,0 +1,152 @@
+"""eod_job 端到端（假盤後來源、本地儲存）：§5.4 盤後流程。"""
+import datetime as dt
+
+import pytest
+
+from nextick.adapters.base import HttpError
+from nextick.jobs.eod_job import run_eod
+from nextick.jobs.snapshot_job import exit_code, run_snapshot
+from nextick.storage.bars import LocalBars
+from nextick.storage.local_repo import LocalRepo
+from nextick.util import TPE
+
+from fakes import NOW, FakeMisAdapter
+
+TRADING_DATE = "20261215"
+EOD_NOW = dt.datetime(2026, 12, 15, 14, 40, 0, tzinfo=TPE)
+
+
+def failing(status: int = 0, msg: str = "TimeoutError"):
+    def fetch():
+        raise HttpError(status, msg)
+    return fetch
+
+
+def bar_map(market_map, price=100.0, skip=()):
+    """全部 watchlist 代號的官方日 K（skip 的代號不在清單上）。"""
+    out = {}
+    for code, market in market_map.items():
+        if code in skip:
+            continue
+        out[code] = {"name": f"官方{code}", "open": price - 2, "high": price + 3,
+                     "low": price - 4, "close": price, "volume": 9999}
+    return out
+
+
+def split_by_market(daily, market_map):
+    twse = {c: b for c, b in daily.items() if market_map.get(c) == "tse"}
+    tpex = {c: b for c, b in daily.items() if market_map.get(c) == "otc"}
+    return twse, tpex
+
+
+@pytest.fixture()
+def traded(settings, market_map):
+    """先跑一輪 snapshot（同日 10:30），產生 latest 與 securities。"""
+    repo = LocalRepo(settings.data_dir)
+    run_snapshot(settings, adapter=FakeMisAdapter(market_map, TRADING_DATE),
+                 repo=repo, now=NOW, log=lambda *_: None)
+    return repo
+
+
+class TestOfficialClose:
+    def test_overwrite_latest_and_bars(self, settings, market_map, traded, watchlist):
+        bars = LocalBars(settings.data_dir / "bars")
+        daily = bar_map(market_map, price=123.5)
+        twse, tpex = split_by_market(daily, market_map)
+        run = run_eod(settings, twse_fetch=lambda: twse, tpex_fetch=lambda: tpex,
+                      repo=traded, bars=bars, now=EOD_NOW, log=lambda *_: None)
+        assert run["status"] == "ok" and exit_code(run["status"]) == 0
+        assert run["official"] == len(watchlist["unique_codes"])
+
+        latest = traded.get_latest()
+        q = latest["quotes"]["2330"]
+        assert q["price"] == 123.5 and q["price_kind"] == "official_close"
+        assert q["last_trade_price"] is not None  # snapshot 輪的成交價保留（§4.3）
+        prev_close = q["prev_close"]
+        assert q["change_pct"] == round((123.5 - prev_close) / prev_close * 100, 2)
+        assert latest["eod"]["date"] == TRADING_DATE
+        assert traded.list_runs()[0]["kind"] == "eod"  # 執行紀錄與 snapshot 同表
+
+        for code in ("2330", "3081"):
+            b = bars.load(code)
+            assert len(b) == 1 and b[0]["close"] == 123.5 and b[0]["date"] == TRADING_DATE
+
+    def test_idempotent_same_day(self, settings, market_map, traded):
+        bars = LocalBars(settings.data_dir / "bars")
+        twse, tpex = split_by_market(bar_map(market_map), market_map)
+        kw = dict(settings=settings, twse_fetch=lambda: twse, tpex_fetch=lambda: tpex,
+                  repo=traded, bars=bars, now=EOD_NOW, log=lambda *_: None)
+        run_eod(**kw)
+        run_eod(**kw)
+        assert len(bars.load("2330")) == 1  # 同日重跑不重複
+        assert len([r for r in traded.list_runs(50) if r["kind"] == "eod"]) == 2  # 但留兩筆紀錄
+
+
+class TestCodeCheck:
+    def test_missing_code_marked_inactive_then_reactivated(self, settings, market_map, traded):
+        bars = LocalBars(settings.data_dir / "bars")
+        daily = bar_map(market_map, skip={"4576"})
+        twse, tpex = split_by_market(daily, market_map)
+        run = run_eod(settings, twse_fetch=lambda: twse, tpex_fetch=lambda: tpex,
+                      repo=traded, bars=bars, now=EOD_NOW, log=lambda *_: None)
+        assert run["status"] == "ok"
+        assert run["inactive"] == ["4576"]
+        sec = traded.load_securities()
+        assert sec["4576"]["active"] is False          # 標記失效
+        assert sec["4576"]["name"] == "測試4576"        # 原欄位保留（地雷 4：不自動替換）
+        assert sec["2330"]["active"] is True
+
+        daily2 = bar_map(market_map)                   # 隔日清單又出現 → 自動復活
+        twse2, tpex2 = split_by_market(daily2, market_map)
+        next_day = EOD_NOW + dt.timedelta(days=1)
+        # 隔日需先有當日快照才會執行；直接把 latest 日期改為隔日模擬
+        latest = traded.get_latest()
+        latest["date"] = "20261216"
+        traded._write("latest.json", latest)
+        run2 = run_eod(settings, twse_fetch=lambda: twse2, tpex_fetch=lambda: tpex2,
+                       repo=traded, bars=bars, now=next_day, log=lambda *_: None)
+        assert run2["inactive"] == []
+        assert traded.load_securities()["4576"]["active"] is True
+
+    def test_failed_source_market_not_marked(self, settings, market_map, traded):
+        """上櫃來源失敗 → otc 代號不可被判失效（規則 3），狀態 partial。"""
+        bars = LocalBars(settings.data_dir / "bars")
+        twse, _ = split_by_market(bar_map(market_map), market_map)
+        run = run_eod(settings, twse_fetch=lambda: twse, tpex_fetch=failing(),
+                      repo=traded, bars=bars, now=EOD_NOW, log=lambda *_: None)
+        assert run["status"] == "partial" and exit_code(run["status"]) != 0
+        sec = traded.load_securities()
+        assert sec["3081"]["active"] is True            # 未誤判
+        q = traded.get_latest()["quotes"]["3081"]
+        assert q["price_kind"] != "official_close"      # 未覆蓋（不捏造）
+        assert traded.get_latest()["quotes"]["2330"]["price_kind"] == "official_close"
+
+
+class TestFailures:
+    def test_both_sources_fail(self, settings, market_map, traded):
+        bars = LocalBars(settings.data_dir / "bars")
+        before = traded.get_latest()
+        run = run_eod(settings, twse_fetch=failing(), tpex_fetch=failing(503, "err"),
+                      repo=traded, bars=bars, now=EOD_NOW, log=lambda *_: None)
+        assert run["status"] == "failed" and exit_code(run["status"]) != 0
+        assert traded.get_latest() == before             # latest 不動
+
+    def test_empty_payload_fails(self, settings, market_map, traded):
+        bars = LocalBars(settings.data_dir / "bars")
+        run = run_eod(settings, twse_fetch=lambda: {}, tpex_fetch=lambda: {},
+                      repo=traded, bars=bars, now=EOD_NOW, log=lambda *_: None)
+        assert run["status"] == "failed"
+
+    def test_skipped_when_no_snapshot_today(self, settings, market_map, traded):
+        bars = LocalBars(settings.data_dir / "bars")
+        run = run_eod(settings, twse_fetch=lambda: {}, tpex_fetch=lambda: {},
+                      repo=traded, bars=bars,
+                      now=EOD_NOW + dt.timedelta(days=1), log=lambda *_: None)
+        assert run["status"] == "skipped_closed" and exit_code(run["status"]) == 0
+
+    def test_skipped_when_no_latest_at_all(self, settings, market_map):
+        repo = LocalRepo(settings.data_dir)
+        bars = LocalBars(settings.data_dir / "bars")
+        run = run_eod(settings, twse_fetch=lambda: {}, tpex_fetch=lambda: {},
+                      repo=repo, bars=bars, now=EOD_NOW, log=lambda *_: None)
+        assert run["status"] == "skipped_closed"

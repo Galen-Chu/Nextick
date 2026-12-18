@@ -77,7 +77,7 @@ gcloud config set project $PROJECT
 
    重新整理網頁，應出現 Google 登入按鈕；用允許清單內的帳號登入。
 
-4. **部署 snapshot Job**（部署後立即試跑一次；非盤中回 `skipped_closed` 屬正常）：
+4. **部署 Job（snapshot＋eod）**（部署後立即試跑一次 snapshot；非盤中回 `skipped_closed` 屬正常。eod 於 14:40 排程跑：官方收盤覆蓋、日 K、代號核對）：
 
    ```bash
    bash deploy/deploy_jobs.sh $PROJECT $REGION

@@ -35,6 +35,7 @@ class Settings:
     mis_pause: float
     mis_timeout: int
     mis_retries: int
+    gcs_bucket: str             # bars 用；空字串 → f"{gcp_project}-nextick"
 
     @classmethod
     def from_env(cls) -> "Settings":
@@ -51,6 +52,7 @@ class Settings:
             mis_pause=max(float(_env("NEXTICK_MIS_PAUSE", "1.0")), MIS_PAUSE_MIN),
             mis_timeout=int(_env("NEXTICK_MIS_TIMEOUT", "30")),
             mis_retries=min(int(_env("NEXTICK_MIS_RETRIES", "1")), MIS_RETRIES_MAX),
+            gcs_bucket=_env("NEXTICK_GCS_BUCKET"),
         )
 
 
@@ -61,3 +63,13 @@ def build_repo(settings: Settings):
         return FirestoreRepo(project=settings.gcp_project or None)
     from nextick.storage.local_repo import LocalRepo
     return LocalRepo(settings.data_dir)
+
+
+def build_bars(settings: Settings):
+    """日 K 儲存（§5.3）：firestore → GCS，local → JSON 檔。"""
+    if settings.storage_mode == "firestore":
+        from nextick.storage.bars import GcsBars
+        bucket = settings.gcs_bucket or f"{settings.gcp_project}-nextick"
+        return GcsBars(bucket, project=settings.gcp_project or None)
+    from nextick.storage.bars import LocalBars
+    return LocalBars(settings.data_dir / "bars")

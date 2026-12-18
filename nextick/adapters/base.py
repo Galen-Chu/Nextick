@@ -1,5 +1,11 @@
-"""Adapter 基礎例外（NFR-07：資料源以 Adapter 介面抽象，換源不動其他模組）。"""
+"""Adapter 基礎例外與共用抓取（NFR-07：資料源以 Adapter 介面抽象，換源不動其他模組）。"""
 from __future__ import annotations
+
+import json
+import time
+import urllib.request
+
+UA = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124 Safari/537"
 
 
 class AdapterError(Exception):
@@ -21,3 +27,34 @@ class MisBlocked(AdapterError):
     """
     def __init__(self, status: int, msg: str = "MIS 回 403/429，本輪停止"):
         super().__init__(status, msg)
+
+
+def http_get_json(url: str, timeout: int = 30):
+    """GET → (json, 耗時秒)。給盤後 OpenAPI 等「拿一次就走」的來源用；
+    失敗一律 HttpError（含逾時、非 JSON）。"""
+    req = urllib.request.Request(url, headers={"User-Agent": UA, "Accept": "application/json"})
+    t0 = time.monotonic()
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            body = resp.read()
+    except urllib.error.HTTPError as e:
+        raise HttpError(e.code, str(e.reason)) from e
+    except Exception as e:  # timeout, DNS, TLS
+        raise HttpError(0, f"{type(e).__name__}: {e}") from e
+    try:
+        return json.loads(body.decode("utf-8", errors="replace")), time.monotonic() - t0
+    except json.JSONDecodeError as e:
+        raise HttpError(0, f"non-JSON response ({body[:60]!r})") from e
+
+
+def to_float(v):
+    """OpenAPI 數字欄位 tolerant 解析：字串／千分位／'--'／None → float | None。"""
+    if v is None:
+        return None
+    s = str(v).strip().replace(",", "")
+    if not s or s in ("--", "-", "X", "NaN"):
+        return None
+    try:
+        return float(s)
+    except ValueError:
+        return None

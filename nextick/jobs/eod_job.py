@@ -1,0 +1,142 @@
+"""eod_job（§5.4，14:40，盤後）：
+
+1. 官方收盤覆蓋：抓證交所／櫃買 OpenAPI 收盤（§4.4），把 latest 的顯示價覆蓋為
+   `official_close`（§4.3 盤後列）；`last_trade_price` 不動。
+2. 日 K 追加到 bars/daily/{code}.json（GCS／local，冪等）。
+3. 代號核對：觀察清單不在兩份清單 → `securities.active=false`（不自動替換代號）；
+   來源失敗的市場不據此判失效（規則 3：不捏造）。
+4. （階段 2 後續）日線指標＋RSI(14)；基準模型預測寫入 predictions/{YYYYMMDD}（§11 已裁決提前）。
+
+交易日判斷：以「今日有快照」為準——latest 日期非今日 → `skipped_closed`
+（當日 snapshot 全失敗也會走到這裡，失敗已在 system_runs 留痕，fail-visible）。
+狀態：`ok`（兩來源成功且有官方收盤）、`partial`（一個來源失敗）、`failed`
+（兩來源皆失敗、或一筆官方收盤都沒有）、`skipped_closed`。結束碼同 §5.4。
+
+執行：python -m nextick.jobs.eod_job
+"""
+from __future__ import annotations
+
+import datetime as dt
+import json
+import sys
+import time
+import uuid
+
+from nextick.adapters import tpex_openapi, twse_openapi
+from nextick.adapters.base import HttpError
+from nextick.jobs.snapshot_job import exit_code, load_watchlist
+from nextick.settings import Settings, build_bars, build_repo
+from nextick.util import date_str, now_tpe, slot_str
+
+
+def run_eod(settings: Settings | None = None, twse_fetch=None, tpex_fetch=None,
+            repo=None, bars=None, now: dt.datetime | None = None, log=print) -> dict:
+    settings = settings or Settings.from_env()
+    now = now or now_tpe()
+    date = date_str(now)
+    twse_fetch = twse_fetch or twse_openapi.fetch_daily
+    tpex_fetch = tpex_fetch or tpex_openapi.fetch_daily
+    repo = repo or build_repo(settings)
+    bars = bars or build_bars(settings)
+    codes = load_watchlist(settings.watchlist_path)["unique_codes"]
+
+    run = {"run_id": f"{date}-eod-{uuid.uuid4().hex[:8]}", "kind": "eod",
+           "date": date, "slot": slot_str(now), "started_at": now.isoformat(),
+           "errors": []}
+
+    def finish(**kw) -> dict:
+        run.update(kw)
+        run["finished_at"] = now_tpe().isoformat()
+        run["wall_secs"] = round(time.monotonic() - t0, 2)
+        repo.save_run(run)
+        log("NEX_RUN " + json.dumps({k: run[k] for k in
+             ("run_id", "kind", "date", "status", "wall_secs", "official", "bars",
+              "inactive_count", "sources") if k in run}, ensure_ascii=False))
+        return run
+
+    t0 = time.monotonic()
+    latest = repo.get_latest()
+    if latest is None or latest.get("date") != date:
+        log("  今日沒有快照（休市或 snapshot 全數失敗）→ 本輪結束")
+        return finish(status="skipped_closed", official=0, bars=0, inactive_count=0)
+
+    sources: dict[str, dict] = {}
+    daily: dict[str, dict] = {}
+    for name, fetch in (("twse", twse_fetch), ("tpex", tpex_fetch)):
+        try:
+            rows = fetch()
+            sources[name] = {"ok": True, "codes": len(rows)}
+            daily.update(rows)
+        except HttpError as e:
+            sources[name] = {"ok": False, "status": e.status, "error": str(e)}
+            run["errors"].append({"step": name, "status": e.status, "error": str(e)})
+
+    if not any(s.get("ok") for s in sources.values()):
+        log("  兩個盤後來源都失敗 → failed")
+        return finish(status="failed", official=0, bars=0, inactive_count=0, sources=sources)
+    if not daily:
+        run["errors"].append({"step": "eod", "error": "來源回應成功但內容為空（尚未出版？）"})
+        return finish(status="failed", official=0, bars=0, inactive_count=0, sources=sources)
+
+    # 代號核對（§5.4）：來源失敗的市場跳過，不據此判失效
+    securities = repo.load_securities()
+    src_ok = {"tse": sources.get("twse", {}).get("ok", False),
+              "otc": sources.get("tpex", {}).get("ok", False)}
+    changed: dict[str, dict] = {}
+    inactive: list[str] = []
+    for code in codes:
+        market = (securities.get(code) or {}).get("market") or "tse"
+        if not src_ok.get(market, False):
+            continue
+        want = code in daily
+        prev = securities.get(code) or {}
+        if want != bool(prev.get("active", True)):
+            changed[code] = {**prev, "active": want}
+        if not want:
+            inactive.append(code)
+    if inactive:
+        log(f"  代號核對：{len(inactive)} 檔不在盤後清單 → active=false（請人工確認）："
+            + ", ".join(inactive))
+    repo.save_securities(changed)
+
+    # 官方收盤覆蓋（§4.3）：只改顯示價與 price_kind，last_trade_price 不動
+    quotes = dict(latest.get("quotes") or {})
+    official = 0
+    for code, q in quotes.items():
+        bar = daily.get(code)
+        if bar and bar.get("close") is not None:
+            q["price"] = bar["close"]
+            q["price_kind"] = "official_close"
+            prev_close = q.get("prev_close")
+            if prev_close:
+                q["change_pct"] = round((bar["close"] - prev_close) / prev_close * 100, 2)
+            official += 1
+    if official == 0:
+        run["errors"].append({"step": "eod", "error": "觀察清單一筆官方收盤都沒有"})
+        return finish(status="failed", official=0, bars=0, inactive_count=len(inactive),
+                      inactive=inactive, sources=sources)
+    latest = {**latest, "quotes": quotes,
+              "eod": {"date": date, "applied_at": now.isoformat(),
+                      "official_count": official, "sources": sources}}
+    repo.save_latest(latest)
+
+    written = 0
+    for code in codes:
+        bar = daily.get(code)
+        if bar and bar.get("close") is not None:
+            bars.append(code, {"date": date, "open": bar["open"], "high": bar["high"],
+                               "low": bar["low"], "close": bar["close"],
+                               "volume": bar["volume"]})
+            written += 1
+
+    status = "partial" if any(not s.get("ok") for s in sources.values()) else "ok"
+    return finish(status=status, official=official, bars=written,
+                  inactive_count=len(inactive), inactive=inactive, sources=sources)
+
+
+def main() -> int:
+    return exit_code(run_eod()["status"])
+
+
+if __name__ == "__main__":
+    sys.exit(main())

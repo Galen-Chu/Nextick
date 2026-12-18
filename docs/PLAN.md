@@ -1,31 +1,28 @@
 # NexTick — 開發時程規劃
 
-版本：2026-12-15（評估版），2026-12-18 更新現況　狀態：階段 1 已上線；驗收修正（已 merge main）與優化兩輪（branch `optimize/round-2`，含 round-1）完成，待重新部署與重驗（見下方「下一步」）
+版本：2026-12-15（評估版），2026-12-18 更新現況　狀態：階段 1 已上線（**實機重驗延後**）；優化兩輪完成；**階段 2 開發中**（見下方「下一步」）
 
 ## 下一步（2026-12-18，交接給下一位 Agent）
 
-**現況**：服務、snapshot Job、排程 `nextick-intraday` 已在 GCP（`nextick-517806`、asia-east1）運作中。
-12/16、17 驗收未通過：誤判休市 7 次、部分批次逾時、每輪多超過 30 秒（數據與診斷見 `docs/HISTORY.md`）。
-使用者已裁決：`partial` 不算成功、MIS 逾時 30 秒、每輪上限 120 秒。
+**使用者裁決（2026-12-18）**：暫無時間於 GCP 實機驗收——**先進入階段 2 開發（離線測試驗收）**，
+實機驗收項目集中後補（清單見下）。§11 待決「基準模型預測提前到 eod_job」已裁決：**採納**。
 
-**修正已完成（2026-12-18，branch `fix/phase1-acceptance`，已 merge 進 main 並 push）**：
+**階段 2 進度**（branch `phase2/eod`）：
+- [x] eod_job 骨幹：OpenAPI Adapter×2（§4.4）、官方收盤覆蓋 `official_close`（§4.3）、
+      日 K 落地（GCS／local）、代號核對（inactive＋系統頁提示）、執行紀錄與結束碼
+- [ ] eod_job 指標：vendor 複製 TASK-Schedule `indicators.py`（§5.7，來源 `fd3d233`）＋RSI(14)＋對照測試
+- [ ] eod_job 基準模型預測寫入 `predictions/{YYYYMMDD}`（六票趨勢 × KD 時機）
+- [ ] 個股頁（30 分 K＋日 K、lightweight-charts）、警示規則與瀏覽器通知、熱力圖完整版
 
-1. 交易日判斷改用全部批次；零筆有效資料 → `failed`（§4.2）。
-2. 新增 `partial`／`failed` 狀態；結束碼僅 `ok`、`skipped_closed` 為 0；前端系統頁狀態色補上
-   （`partial`→warn、`failed`→紅）。
-3. MIS 逾時 15 → 30 秒（批次 40、間隔 1 秒、重試 1 次不變）。
-4. 單元測試：首批失敗→`partial` 非休市、全部失敗→`failed`＋結束碼非 0、零有效資料→`failed`、
-   partial 沿用上一筆 stale、逾時參數 30——pytest 60 全過；`verify_kit` 全綠；前端 build 成功。
-5. README 部署後確認表：`wall_secs` ≤ 120、預期狀態 `ok`（`partial` 不算成功）。
-6. Spec〔待實作〕標記全數移除，§13 已記錄。
+**延後的實機驗收清單（補驗時按序執行；全部通過前階段 1 不算驗收通過）**：
 
-**待使用者**：
-
-1. ~~核准 `fix/phase1-acceptance` merge 進 main 並 push。~~（2026-12-18 已核准，merge＋push 完成）
-2. Cloud Shell `git pull` 後重跑 `bash deploy/deploy_jobs.sh $PROJECT $REGION`，**並重跑**
-   `bash deploy/deploy_service.sh …`（本次有改前端 SystemPage 與樣式，服務需一併重新部署）。
-3. 決定重新驗收起算日（建議連續兩個交易日，自部署完成隔日起算）。
-4. 12 月月底帳單確認 0 元。
+1. Cloud Shell `git pull` → `deploy/deploy_jobs.sh`＋`deploy/deploy_service.sh`（含驗收修正與優化兩輪；本清單其餘項目都以此為前提）。
+2. README 部署**步驟 6**：`gcloud firestore fields ttls update expireAt --collection-group=slots`（指令未實測，錯誤貼回修正）。
+3. 階段 1 重驗收：連續 2 個交易日後 `python3 tools/acceptance.py nextick-517806`（§9 標準：每日 ≥9 ok、≤120 秒、0 次 403/429）。
+4. 部署 eod：`deploy_jobs.sh` 已含 `nextick-eod` Job 與 14:40 排程；非交易日首跑回 `skipped_closed` 屬正常；盤後跑一次確認 `official_close` 覆蓋與代號核對。
+5. One Tap 靜默換發：開頁面逾 1 小時（token 過期）後觀察自動換發。
+6. 階段 2 實機項目：警示觸發後 60 秒內收到瀏覽器通知（§9）。
+7. 12 月（與之後每月）帳單確認 0 元；GCS bars 用量對照 §7。
 
 **診斷工具（重新驗收時若再出現 partial，查各批錯誤類型是 Timeout 還是連線重置）**：
 
