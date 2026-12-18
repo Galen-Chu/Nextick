@@ -8,8 +8,9 @@ import WatchlistPage from './pages/WatchlistPage';
 import SystemPage from './pages/SystemPage';
 import StockPage from './pages/StockPage';
 import AlertsPage from './pages/AlertsPage';
+import ModelPage from './pages/ModelPage';
 
-type Tab = 'overview' | 'watchlist' | 'stock' | 'alerts' | 'system';
+type Tab = 'overview' | 'watchlist' | 'stock' | 'alerts' | 'model' | 'system';
 
 export default function App() {
   const [tab, setTab] = useState<Tab>('overview');
@@ -115,6 +116,7 @@ export default function App() {
           <button className={tab === 'overview' ? 'on' : ''} onClick={() => setTab('overview')}>總覽</button>
           <button className={tab === 'watchlist' ? 'on' : ''} onClick={() => setTab('watchlist')}>觀察清單</button>
           <button className={tab === 'alerts' ? 'on' : ''} onClick={() => setTab('alerts')}>警示</button>
+          <button className={tab === 'model' ? 'on' : ''} onClick={() => setTab('model')}>模型</button>
           <button className={tab === 'system' ? 'on' : ''} onClick={() => setTab('system')}>系統</button>
         </nav>
         <div className="header-right">
@@ -152,6 +154,7 @@ export default function App() {
             onBack={() => setTab('watchlist')} />
         )}
         {tab === 'alerts' && <AlertsPage watchlist={watchlist} />}
+        {tab === 'model' && <ModelPage watchlist={watchlist} />}
         {tab === 'system' && <SystemPage status={status} />}
       </main>
 
