@@ -1,6 +1,6 @@
 # NexTick — 開發時程規劃
 
-版本：2026-12-15（評估版），2026-12-18 更新現況　狀態：階段 1 已上線（**實機重驗延後**）；優化兩輪＋階段 2、3 全部完成；**階段 4 第一輪完成（FR-07/FR-14/前端切割，204 測試全過，branch `phase4/optimize`），待實機驗收**（見下方「下一步」）
+版本：2026-12-15（評估版），2026-12-18 更新現況　狀態：階段 1 已上線（**實機重驗延後**）；優化兩輪＋階段 2、3 全部完成；**階段 4 全部完成（含收尾輪四項優化——大盤 K 線、龍頭 KD、摘要增強、ErrorBoundary/安全標頭，256 測試全過，branch `phase4/polish`），待實機驗收**（見下方「下一步」）
 
 ## 下一步（2026-12-18，交接給下一位 Agent）
 
@@ -28,9 +28,19 @@
       加權指數日 K／32 類股累積＋籌碼（三大法人／融資融券／外資 TX 淨 OI／P/C 比／漲跌家數）；
       `/api/market`＋前端「大盤」tab（指標重用 daily_indicators，類股表含 RS20）；
       九個端點逐項實測釘住（§4.4），vendor 複製兩檔（§5.7）
+- [x] 收尾輪四項優化（branch `phase4/polish`，2026-12-18，使用者指示「前四項」）：
+      ①大盤 K 線圖（`/api/market?series=1`：OHLC＋成交值＋MA20/60 尾端 180 根；大盤頁
+      candles 疊圖，與個股頁同 MA 定義）；②類股龍頭 KD 時機（vendor `leaders_from_openapi`
+      ＋`leader_timing`；地圖 `market/leaders.json` 月更 ≥30 類才採用、每日 STOCK_DAY_ALL
+      追加 HLC 到 `market/leader_bars.json`；sectors_panel 附 leader.timing）；③Gemini 摘要
+      納入市場事實（market 步驟提前到 report 前，facts 餵 prompt／樣板）；④前端 ErrorBoundary
+      （lazy chunk 失敗→重新載入）＋API 安全標頭（nosniff/DENY/Referrer-Policy/CSP
+      frame-ancestors，保守組合不擋 Google 登入）
 - [ ] FR-07 量比數值：需快照史滿 20 交易日（自然累積）；FR-10 命中率：預測史自 eod
       上線日累積（回補**不**事後偽造預測——誠實邊界，§5.4）；FR-14 回測數值在回補後即時可用；
-      類股 5／20 日報酬與 RS20 需類股史累積（每日一筆，約 1 個月後齊）
+      類股 5／20 日報酬與 RS20 需類股史累積（每日一筆，約 1 個月後齊）；**龍頭 KD 時機**需
+      leader_bars 自 eod 上線累積 ≥20 日（回補不含龍頭，不足如實顯示待補）；大盤 K 線首跑
+      即有當月＋前月，之後逐日累積
 
 **階段 3 進度**——**全部完成（`phase3/model`＋`phase3/fundamentals` 兩分支），待實機驗收**：
 - [x] 邊角 FR-06：個股頁指標顯示切換（MA5/20/60 疊日 K、RSI14 與 KD 子圖開關；`?series=1`）
@@ -69,7 +79,8 @@
    後 eod 摘要為 Gemini 版、無 key 為樣板；設 `NEXTICK_DRIVE_FOLDER_ID`（＋共用資料夾給 SA）
    後模型頁出現日報連結；快照滿 20 交易日後量比出現（未滿前系統紀錄有 volume_baselines
    未就緒標記屬正常）；「大盤」tab 在 eod 首跑後出現指數／籌碼／類股（各子項來源失敗時
-   如實待補——T86／TAIFEX 的日期以子項標示為準）。
+   如實待補——T86／TAIFEX 的日期以子項標示為準）；大盤 K 線圖（首跑即有當月＋前月）、
+   龍頭欄（地圖首跑即建、KD 標籤待 leader_bars ≥20 日）、回應標頭含 nosniff/DENY。
 7. 12 月（與之後每月）帳單確認 0 元；GCS bars 用量對照 §7。
 
 **診斷工具（重新驗收時若再出現 partial，查各批錯誤類型是 Timeout 還是連線重置）**：

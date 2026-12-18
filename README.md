@@ -9,7 +9,8 @@
 
 階段 1（MVP）已上線 GCP；階段 2（盤後 eod_job、日線指標＋RSI、基準模型預測、警示系統、個股頁）、
 階段 3（模型評估面板、題材摘要、基本面估值＋月營收、TASK-Schedule 日報連結、指標切換）與
-階段 4（量能異常、策略回測、前端切割、歷史日 K 回補、大盤與籌碼頁）開發完成、離線測試全過，
+階段 4（量能異常、策略回測、前端切割、歷史日 K 回補、大盤與籌碼頁，收尾輪：大盤 K 線、
+類股龍頭 KD 時機、摘要納入市場事實、ErrorBoundary 與安全標頭）開發完成、離線測試全過，
 實機驗收延後集中補（清單見 `docs/PLAN.md`）。
 
 ## 文件
@@ -179,6 +180,7 @@ NEXTICK_GCS_BUCKET=$PROJECT-nextick .venv/bin/python -m nextick.jobs.backfill_jo
 | 服務存活 | `curl <服務 URL>/api/health` | 200 |
 | 環境變數 | `gcloud run services describe nextick --region $REGION --format 'yaml(spec.template.spec.containers[0].env)'` | 5 個 `NEXTICK_*`，email 清單完整 |
 | 登入保護 | 未登入時呼叫 `/api/latest` | 401 |
+| 安全標頭 | `curl -sI <服務 URL>/api/health` | 含 `X-Content-Type-Options: nosniff`、`X-Frame-Options: DENY` |
 | 排程存在 | `gcloud scheduler jobs list --location $REGION` | 有 `nextick-intraday`、ENABLED |
 | 盤中執行 | 交易日 09:00 後看網頁「系統狀態」 | 每輪 `ok`（`partial`／`failed` 不算成功）、`wall_secs` ≤ 120 |
 | 費用 | 帳單頁 | 當月 0 元 |

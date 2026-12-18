@@ -373,3 +373,60 @@ test_vendor_market（8）：解析器 PINNED（含回看/日期過濾/空表）�
 面板計算（短史無指標、lots 換入銀行家捨入、缺史 None、排序）、market_update 編排
 （全綠輪、taiex 失敗不致命、週末不打類股端點）、API 端點（seeded/空）。test_eod_job
 加 TestMarketStep（2）。
+
+## 2026-12-18（續十一）　階段 4 收尾輪：四項優化（branch `phase4/polish`）
+
+使用者指示「前四項可以先做優化，測試驗收成功後，確定沒問題就可以更新文件與規檔收尾」
+（第五項自動月備份維持手動，O10 已有 README 說明）。256 測試全過、verify_kit 全綠、
+前端 build＋tsc 成功（MarketPage 8.5KB chunk，lightweight-charts 與個股頁共用獨立 chunk）。
+
+### ①大盤 K 線圖
+
+`/api/market?series=1` 附 `taiex_series`（重用 `indicator_series` 的 ma20/ma60＋OHLC／
+成交值，尾端 180 根）；大盤頁 lightweight-charts candles＋MA 疊圖＋成交值直條
+（與個股頁同一套 MA 定義與配色）。
+
+### ②類股龍頭 KD 時機
+
+- §5.7 vendor 複製（與來源逐字核對）：`leaders_from_openapi`（twse_history——t187ap03_L×
+  STOCK_DAY_ALL 市值取各類股最大者）與 `leader_timing`（analysis.py `_leader_timing` 更名，
+  輸入形態相同）。**不抄 FALLBACK_LEADERS**（規則 3：缺地圖就待補）。
+- market_update 加 leaders 步驟：每日 1 個 STOCK_DAY_ALL GET（週末跳過）→ 各龍頭 HLC
+  冪等追加 `market/leader_bars.json`（日期取 row 的 Date 民國字串、留 130 日）；地圖
+  `market/leaders.json` 月更，**≥30 類才採用**（來源不完整記錯誤、不覆蓋不採用）。
+- `sectors_panel` 每列附 `leader:{code,name,cap,timing}`；timing＝vendor `leader_timing`
+  （≥20 日 HLC 才有值，否則 None）。
+- 端點欄位實測釘住：t187ap03_L（1,099 筆：公司代號/簡稱/產業別/已發行普通股數）、
+  STOCK_DAY_ALL（1,401 筆：Date 民國、HighestPrice/LowestPrice/ClosingPrice）→
+  fixtures `mkt_t187.json`／`mkt_stockdayall.json`（5 類股各前 3 大市值＋無報價陪襯，
+  期望值以 2026-12-17 實價釘住：台泥/華城/和泰車/台積電/文曄）。
+
+### ③Gemini 摘要納入市場事實
+
+market_update 結尾輸出 `facts`（taiex/chips 面板——只含當日實得子項）；eod_job 把步驟 6
+**提前到 report 之前**，facts 餵 `gemini_fn(themes, date, market)` 與樣板
+（`domain/report.market_fact_lines`：大盤漲跌/成交值/廣度/外資投信張數/TX OI/P/C；
+不可用的子項整行不出現）。
+
+### ④前端 ErrorBoundary＋API 安全標頭
+
+`components/ErrorBoundary.tsx`（class，攔 lazy chunk 載入失敗——部署新版後舊 chunk 消失——
+與分頁渲染錯誤，fallback 附「重新載入」；標頭不包，導覽可用）。`api/app.py` middleware：
+nosniff／X-Frame-Options DENY／Referrer-Policy／CSP `frame-ancestors 'none'; base-uri 'self';
+object-src 'none'`（保守組合——完整 script-src 會擋 GSI 與 Vite 產物）。
+
+### 順手修的既有問題
+
+- `sectors_panel` 對單元素類股值（`[close]` 無成交值）潛在 IndexError——改 `_close/_turnover`
+  安全取值（新測試釘住）。
+- `tools/verify_kit.py` 的 unittest 子程序在 Windows 管線下以 cp950 編碼、印「✗」即炸——
+  subprocess 補 `PYTHONIOENCODING=utf-8`（本機環境差異，非程式邏輯問題）。
+
+### 測試（239→256）
+
+test_vendor_backtest（+2：leader_timing 常數 KD 釘 k=d=50、黃金交叉與三種門檻）。
+test_vendor_market（+2：leaders_from_openapi PINNED／邊界）。test_market（+5：
+taiex_series、leader_hlc 解析（民國日期＋缺價略過）、sectors_panel 龍頭欄、leaders
+編排（月更不重抓／不完整不採用／失敗不致命／週末跳過併入原測）、API series=1＋leaders、
+安全標頭）。test_report（+2：facts 行為與部分可用）。test_eod_job（+2：facts 進樣板、
+facts 傳 Gemini；既有 gemini fake 簽名加第三參數）。

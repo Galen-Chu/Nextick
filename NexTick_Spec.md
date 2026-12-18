@@ -112,10 +112,11 @@ NexTick 是**獨立專案**（repo：[Galen-Chu/Nextick](https://github.com/Gale
 
 | 來源 | 端點 | 用途 |
 | --- | --- | --- |
-| 證交所 OpenAPI | `https://openapi.twse.com.tw/v1/exchangeReport/STOCK_DAY_ALL`（實測 1,396 筆） | 上市每日收盤、代號核對 |
+| 證交所 OpenAPI | `https://openapi.twse.com.tw/v1/exchangeReport/STOCK_DAY_ALL`（實測 1,396 筆） | 上市每日收盤、代號核對、類股龍頭每日 HLC（大盤頁） |
 | 櫃買 OpenAPI | `https://www.tpex.org.tw/openapi/v1/tpex_mainboard_quotes`（實測 1,023 筆） | 上櫃每日收盤、代號核對 |
 | 證交所 OpenAPI | `…/v1/exchangeReport/BWIBBU_ALL`（2026-12-18 實測 1,087 筆） | 上市估值（FR-13） |
 | 櫃買 OpenAPI | `…/openapi/v1/tpex_mainboard_peratio_analysis`（2026-12-18 實測 896 筆） | 上櫃估值（FR-13） |
+| 證交所 OpenAPI | `…/v1/opendata/t187ap03_L`（2026-12-18 實測 1,099 筆） | 上市公司基本資料：類股龍頭地圖（月更，市值最大者） |
 | 證交所 OpenAPI | `…/v1/opendata/t187ap05_L`（2026-12-18 實測 1,090 筆；MOPS 表） | 上市公司月營收（FR-13） |
 | 櫃買 OpenAPI | `…/openapi/v1/mopsfin_t187ap05_O`（2026-12-18 實測 900 筆；同 MOPS 欄位） | 上櫃公司月營收（FR-13） |
 | Google Drive API v3 | `GET https://www.googleapis.com/drive/v3/files`（資料夾最近檔案；OAuth 見 §5.4 步驟 5） | TASK-Schedule 日報連結（FR-11） |
@@ -126,7 +127,7 @@ NexTick 是**獨立專案**（repo：[Galen-Chu/Nextick](https://github.com/Gale
 | TWSE 傳統 JSON | `/fund/T86?date=&selectType=ALL`（假日回看 ≤5 天）；`/exchangeReport/MI_INDEX?type=ALL`（4–5MB，取漲跌證券數合計表） | 三大法人買賣超；上市漲跌家數 |
 | 證交所 OpenAPI | `…/v1/exchangeReport/MI_MARGN`（全市場個股明細，加總） | 融資融券餘額（張） |
 | TAIFEX OpenAPI | `…/v1/MarketDataOfMajor…FuturesContractsBytheDate?dateStart=&dateEnd=`；`…/v1/PutCallRatio`（Cloudflare 前緣需瀏覽器 UA；日期參數會被忽略/靜默回退——**日期以 row 的 Date 欄為準**） | 外資 TX 淨未平倉；Put/Call 比 |
-| TASK-Schedule 可引用的實作 | ~~`core/data/twse_history.py`、`core/data/fetchers.py`~~ 已依 §5.7 複製（vendor `twse_history.py`＋`chips.py`） | 大盤與籌碼面板（已上線） |
+| TASK-Schedule 可引用的實作 | ~~`core/data/twse_history.py`、`core/data/fetchers.py`~~ 已依 §5.7 複製（vendor `twse_history.py`（含 `leaders_from_openapi`）＋`chips.py`＋`backtest.py`（含 `leader_timing`）） | 大盤與籌碼面板、類股龍頭、回測（已上線） |
 
 上市代號欄位為 `Code`，上櫃為 `SecuritiesCompanyCode`（參考實作 `check_eod` 已處理）。
 
@@ -216,7 +217,9 @@ Nextick/
 
 - 日 K 歷史放 Cloud Storage：`bars/daily/{code}.json`（每日盤後追加）；大盤資料
   `market/{taiex|sectors|chips}.json`（每日 eod 各 1 讀 1 寫——加權指數日 K 累積、
-  32 類股逐日、籌碼逐日各子項自帶資料日期）。
+  32 類股逐日、籌碼逐日各子項自帶資料日期）與 `market/{leaders|leader_bars}.json`
+  （龍頭地圖**月更**（當月市值最大者，≥30 類才採用）；龍頭 HLC 每日自 STOCK_DAY_ALL
+  追加——日期取自 row 的 `Date`（民國），冪等覆蓋、只留最近 130 日）。
 - **快照保留 1 年（NFR-02，2026-12-18 起）**：snapshot 文件寫入時帶 `expireAt`（寫入日＋365 天，
   `firestore_repo.expire_at()`），搭配 Firestore TTL policy（collection group `slots`，部署後以
   `gcloud firestore fields ttls update expireAt --collection-group=slots` 一次性啟用）到期自動刪除；
@@ -267,12 +270,19 @@ Nextick/
    不加連結，絕不失敗本輪）。基本面寫 `fundamentals/{YYYYMMDD}`（FR-13：四來源
    上市估值 `BWIBBU_ALL`＋上櫃估值 `peratio`＋上市月營收 `t187ap05_L`＋上櫃月營收
    `t187ap05_O`，各自 best-effort、單一來源失敗只記錄；EPS／除息日無對應欄，如實不顯示）。
+   摘要**納入市場事實**（2026-12-18 起）：步驟 6 提前於本步驟執行，`market_update`
+   回傳的 `facts`（大盤漲跌／成交值／漲跌家數／外資投信張數／TX 淨 OI／P/C——只含
+   當日實際取得的子項）餵給 Gemini prompt 與樣板（`domain/report.market_fact_lines`）。
 6. 大盤與籌碼（2026-12-18 實作，`jobs/market_update.py`；§5.7 vendor 複製 TASK-Schedule
    解析器）：加權指數日 K（MI_5MINS_HIST＋FMTQIK，當月＋缺漏前月 2–4 請求）與 32 類股
    當日（MI_INDEX IND＋BFIAMU；週末跳過、非交易日記 no_trade 只查一次）累積到
    GCS `market/*.json`；籌碼（T86 三大法人回看 ≤5 天／MI_MARGN 融資融券／TAIFEX 外資
    TX 淨 OI 與 Put-Call 比——**日期取自資料列本身**／MI_INDEX type=ALL 漲跌家數）寫
-   `market/chips.json`（各子項自帶實際資料日期）。全部 best-effort、請求間隔 ≥1 秒，
+   `market/chips.json`（各子項自帶實際資料日期）。類股龍頭（2026-12-18 加入）：每日 1 個
+   `STOCK_DAY_ALL` GET 追加各類股龍頭 HLC 到 `market/leader_bars.json`（週末跳過）；
+   地圖 `market/leaders.json` 月更（`t187ap03_L` × STOCK_DAY_ALL 市值取最大，**≥30 類才
+   採用**——來源不完整就不覆蓋也不採用，不用內建名單 fallback，規則 3）。結尾輸出
+   `facts`（taiex/chips 面板）供步驟 5 摘要。全部 best-effort、請求間隔 ≥1 秒，
    單項失敗只記 errors 不影響 eod 狀態。
 
 **backfill_job（手動一次性，2026-12-18 實作；不在排程內）**
@@ -300,7 +310,7 @@ Nextick/
 | `GET /api/alerts/events?since=` | 觸發紀錄（前端輪詢後發瀏覽器通知） |
 | `GET /api/predictions/latest`、`GET /api/evaluation` | FR-09／10（已上線；關卡 3：未顯著優於基準前，預測只出現在評估頁） |
 | `GET /api/reports/latest`、`GET /api/securities/{code}/fundamentals` | FR-12 每日摘要（含 FR-11 日報連結）／FR-13 基本面（估值＋月營收） |
-| `GET /api/market` | 大盤面板：加權指數（六票趨勢等指標）／32 類股／籌碼（最近盤後；eod 步驟 6 更新） |
+| `GET /api/market[?series=1]` | 大盤面板：加權指數（六票趨勢等指標）／32 類股（含龍頭 KD 時機）／籌碼（最近盤後；eod 步驟 6 更新）；`series=1` 附指數 K 線序列（OHLC＋成交值＋MA20／MA60，尾端 180 根） |
 | `GET /api/system/status` | 最近幾次 Job 狀態 |
 
 **登入**：Google 登入（Google Identity Services ID token），後端驗證 email 在允許清單（環境變數）。
@@ -329,10 +339,20 @@ Nextick/
    優於基準」，預測只在本頁顯示、不上主畫面（關卡 3）。
 5b. **大盤**（2026-12-18 上線，§5.7 引用 TASK-Schedule 解析器）：加權指數（收盤／漲跌／
    成交值＋與個股同一套六票趨勢／MA／MACD／RSI14／量比——常數一致可比較，需 ≥65 日累積）、
-   籌碼卡（外資／投信買賣超張數、融資融券餘額、外資 TX 淨未平倉口數、P/C 比、上市漲跌家數——
-   各子項標實際資料日期）、32 產業類股表（當日漲跌排序＋5／20 日報酬＋相對大盤強弱＋成交值佔比；
-   歷史不足如實顯示 —）。全部最近盤後（eod 步驟 6 更新）。
+   指數日 K 圖（2026-12-18 加入；lightweight-charts candles＋MA20／MA60 疊圖＋成交值直條，
+   與個股頁同一套 MA 定義）、籌碼卡（外資／投信買賣超張數、融資融券餘額、外資 TX 淨未平倉口數、
+   P/C 比、上市漲跌家數——各子項標實際資料日期）、32 產業類股表（當日漲跌排序＋5／20 日報酬＋
+   相對大盤強弱＋成交值佔比＋**龍頭 KD 時機**——龍頭＝各類股市值最大者（月更），KD 需該股
+   ≥20 日 HLC 累積，標籤帶低檔／中性／高檔與黃金／死亡交叉，hover 看 K／D 值；歷史不足
+   如實顯示 —／待補）。全部最近盤後（eod 步驟 6 更新）。
 6. **系統狀態**：最近 Job、成功檔數、price_kind 分布、被擋次數、資料延遲。
+
+**前端穩健性（2026-12-18 加入）**：主要內容區以 `ErrorBoundary`（class component）包住——
+分頁渲染錯誤或 React.lazy chunk 載入失敗（部署新版後舊 chunk 消失是常態）顯示「重新載入」
+按鈕而非白畫面；標頭與頁籤不包在內，導覽保持可用。API 全回應帶基本安全標頭
+（`X-Content-Type-Options: nosniff`、`X-Frame-Options: DENY`、`Referrer-Policy:
+strict-origin-when-cross-origin`、CSP `frame-ancestors 'none'; base-uri 'self';
+object-src 'none'`——保守組合，不做 script-src 限制以免弄壞 Google 登入與 Vite 產物）。
 
 瀏覽器通知只在頁面開著時有效（背景推播需外部推播服務，不在範圍內），畫面上要說明這點。
 
@@ -444,8 +464,13 @@ FR-13（上市＋上櫃估值、月營收——EPS／除息日無來源欄，如
 `backfill_job`**（手動一次性：上市/上櫃個股月表回補，§4.4／§5.4；部署後在 Cloud Shell
 執行一次即可讓回測/趨勢預測即刻有 12 個月歷史，評估命中率仍不事後偽造）、**大盤與籌碼頁**
 （eod 步驟 6：加權指數日 K／32 類股／三大法人／融資融券／外資 TX 淨 OI／P/C 比／漲跌家數，
-`/api/market`＋前端「大盤」tab；解析器依 §5.7 複製自 TASK-Schedule）已實作，
-239 離線測試全過；FR-07 的量比數值需快照史滿 20 交易日後才有（如實顯示未就緒）。
+`/api/market`＋前端「大盤」tab；解析器依 §5.7 複製自 TASK-Schedule）已實作。
+**收尾輪（branch `phase4/polish`）**：大盤 K 線圖（`?series=1`＋candles／MA20/60／成交值）、
+類股龍頭 KD 時機（vendor `leaders_from_openapi`＋`leader_timing`；地圖月更 ≥30 類才採用、
+每日 STOCK_DAY_ALL 追加 HLC）、Gemini 摘要納入市場事實（步驟 6 提前、facts 餵 prompt／
+樣板）、前端 ErrorBoundary＋API 安全標頭（§5.6）。256 離線測試全過；
+FR-07 的量比數值需快照史滿 20 交易日後才有（如實顯示未就緒）；龍頭 KD 需 eod 上線起
+累積 ≥20 日 HLC（回補不涵蓋龍頭，如實顯示待補）。
 
 ---
 
@@ -514,6 +539,7 @@ FR-13（上市＋上櫃估值、月營收——EPS／除息日無來源欄，如
 | 2026-12-18 | 階段 4 第一輪（branch `phase4/optimize`） | FR-07 量能異常：snapshot_job 計算當時點累計量 ÷ 近 20 交易日同時點平均（`domain/volume.py`；基準每日第一輪計算一次存 `volume_baselines/{date}`，歷史 <20 日存未就緒標記；單時點 <10 天不出比值），報價帶 vol_ratio／vol_spike，觀察清單與個股頁顯示。FR-14 策略回測：vendor 複製 TASK-Schedule `analysis.backtest_summary`（§5.7，輸入改日 K 列表；與來源版本同輸入比對一致後以 PINNED 釘住）＋`/api/securities/{code}/backtest`＋個股頁回測表（分桶統計，樣本不足如實顯示）。效能：前端 React.lazy 分 chunk（首屏 763→581KB，lightweight-charts 173KB 移入個股頁 chunk）。204 測試全過 |
 | 2026-12-18 | 歷史日 K 回補（branch `phase4/backfill`） | `backfill_job`（手動一次性）：上市 TWSE `STOCK_DAY`／上櫃 TPEX `tradingStock` 個股月表 → `bars.append_many` 整批 upsert（每檔 1 讀 1 寫）。來源端點與參數逐項實測釘住（§4.4）：TPEX 舊 st41 已 404、新端點**月份由 `date`（西元月首日）控制且 `d` 必須並存**（只給 d 回當月、只給 date 參數錯誤）、上櫃量為張數需 ×1000。禮儀：間隔 ≥1 秒、退避 20 秒重試 ≤2、連續失敗停該來源（TWSE 307 封鎖頁教訓）；當日列不寫入（eod 擁有今天）；市場別缺的代號跳過。誠實邊界：回測/趨勢即刻有史，FR-10 命中率不事後偽造。217 測試全過。（補記：本輪兩個 commit 曾誤落在本地 main，即時以 branch 標記＋reset 復原，main 未受影響、未 push 過錯誤狀態） |
 | 2026-12-18 | 大盤與籌碼頁（branch `phase4/market`） | eod_job 步驟 6＝`jobs/market_update.py`（best-effort、間隔 ≥1 秒）：加權指數日 K（MI_5MINS_HIST＋FMTQIK 月表，當月＋缺漏前月）與 32 類股（MI_INDEX IND＋BFIAMU）累積 GCS `market/*.json`；籌碼（T86 回看 ≤5 天／MI_MARGN／TAIFEX TX 淨 OI 與 P/C——日期取自資料列／MI_INDEX ALL 漲跌家數）各子項自帶資料日期。§5.7 vendor 複製 TASK-Schedule `twse_history.py`（解析器＋32 類股常數）與 `chips.py`（五個籌碼解析），fixtures 為 2026-12-18 實擷（PINNED）。API `/api/market`＋前端「大盤」tab（指數＋六票趨勢等指標重用 daily_indicators、籌碼卡、類股表——歷史不足如實 —）。九個端點全部逐項實測釘住（§4.4）。239 測試全過 |
+| 2026-12-18 | 階段 4 收尾輪：四項優化（branch `phase4/polish`） | ①大盤 K 線圖：`/api/market?series=1`（`taiex_series`：OHLC＋成交值＋MA20/60 尾端 180 根）＋大盤頁 candles 疊圖（與個股頁同 MA 定義）。②類股龍頭 KD 時機：vendor 複製 `leaders_from_openapi`（twse_history）與 `leader_timing`（analysis.py `_leader_timing` 更名，其餘逐字）；market_update 加 leaders 步驟——`market/leaders.json` 月更（t187ap03_L×STOCK_DAY_ALL 市值最大，**≥30 類才採用、不 fallback 內建名單**）、`market/leader_bars.json` 每日自 STOCK_DAY_ALL 追加（日期取 row 的 Date、冪等、留 130 日；週末跳過）；sectors_panel 每列附 leader.timing。③Gemini 摘要增強：market 步驟提前到 report 之前，facts（大盤漲跌/成交值/廣度/外資投信/TX OI/P/C——只含實得子項）餵 prompt 與樣板（`market_fact_lines`）。④穩健性：前端 ErrorBoundary（lazy chunk 載入失敗→重新載入按鈕）＋API 安全標頭 middleware（nosniff/DENY/Referrer-Policy/CSP frame-ancestors）。t187ap03_L 與 STOCK_DAY_ALL 欄位以實擷釘住（§4.4，fixtures `mkt_t187`/`mkt_stockdayall`）；另修 sectors_panel 單元素值 IndexError 潛在 bug、verify_kit 子程序在 Windows 管線下 cp950 編不了「✗」（補 PYTHONIOENCODING=utf-8）。256 測試全過 |
 
 ---
 
