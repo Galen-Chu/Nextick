@@ -1,4 +1,6 @@
-name: CI
+# CI（PLAN 優化候選 O5）：Python 測試＋verify_kit＋前端 build。
+# 只用 GitHub 免費額度（public repo 無限；private 亦在每月免費分鐘內）。
+name: ci
 
 on:
   push:
@@ -6,19 +8,16 @@ on:
   pull_request:
 
 jobs:
-  backend:
+  python:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-          cache: pip
       - run: pip install -r requirements-dev.txt
-      - name: Offline tests (pytest)
-        run: python -m pytest
-      - name: Kit consistency (verify_kit)
-        run: python tools/verify_kit.py
+      - run: python -m pytest tests/ -q
+      - run: python tools/verify_kit.py
 
   frontend:
     runs-on: ubuntu-latest
@@ -29,7 +28,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: "20"
           cache: npm
           cache-dependency-path: frontend/package-lock.json
       - run: npm ci

@@ -70,3 +70,20 @@
 
 **注意**：本次有改前端，重新部署時 `deploy_jobs.sh` **與** `deploy_service.sh` 都要重跑。
 文件同步：Spec 移除全部〔待實作〕並加 §13 紀錄；README 確認表改 `wall_secs` ≤ 120、預期 `ok`；PLAN「下一步」改為待使用者事項。
+
+## 2026-12-18（續二）　優化第一輪（branch `optimize/round-1`）
+
+依 PLAN 優化候選清單完成 5 項（76 測試全過、verify_kit 全綠、前端 build 成功）：
+
+1. **O1 Firestore 讀取量**（`perf(api)`、`perf(frontend)`）：`/api/watchlist` 原本每 60 秒輪詢重讀
+   securities 全集合（101 讀/次；頁面全天開著約 17.7 萬讀/日，超過免費額度 5 萬/日）。
+   改為 `SecuritiesNameCache`（in-memory、TTL 600 秒、查無名稱不快取；服務 max-instances=1 單進程即一致）＋
+   `/api/system/status` 加 `?runs=`（1–50）。前端系統狀態改成只在系統分頁輪詢。
+2. **O3 非盤中退避**：`frontend/src/polling.ts`——盤中或快照仍新（<10 分）每 60 秒，否則 5 分鐘。
+3. **O2 驗收工具**（`feat(tools)`）：`tools/acceptance.py` 在 Cloud Shell 讀 system_runs，
+   自動輸出 §9 判定表（≥9 ok／≤120 秒／0 403/429；休市不計、未滿 10 輪標資料不足）。
+   結束碼 0/2/1；判定邏輯純函式＋9 個測試。
+4. **O5 CI**（`ci`）：`.github/workflows/ci.yml`——pytest＋verify_kit＋前端 npm build（GitHub 免費額度）。
+5. **O10 備份**：README 部署後確認段補每月手動 `gcloud firestore export` 指令。
+
+待辦不變：使用者重新部署（jobs＋服務）與重驗（可用 `tools/acceptance.py`）；O4、O6–O9 未做。

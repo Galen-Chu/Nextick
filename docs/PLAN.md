@@ -1,6 +1,6 @@
 # NexTick — 開發時程規劃
 
-版本：2026-12-15（評估版），2026-12-18 更新現況　狀態：階段 1 已上線；驗收修正已完成（branch `fix/phase1-acceptance`，未 push），待重新部署與重驗（見下方「下一步」）
+版本：2026-12-15（評估版），2026-12-18 更新現況　狀態：階段 1 已上線；驗收修正（已 merge main）與優化第一輪（branch `optimize/round-1`）完成，待重新部署與重驗（見下方「下一步」）
 
 ## 下一步（2026-12-18，交接給下一位 Agent）
 
@@ -8,7 +8,7 @@
 12/16、17 驗收未通過：誤判休市 7 次、部分批次逾時、每輪多超過 30 秒（數據與診斷見 `docs/HISTORY.md`）。
 使用者已裁決：`partial` 不算成功、MIS 逾時 30 秒、每輪上限 120 秒。
 
-**修正已完成（2026-12-18，branch `fix/phase1-acceptance`，共 4 個 commit，尚未 push）**：
+**修正已完成（2026-12-18，branch `fix/phase1-acceptance`，已 merge 進 main 並 push）**：
 
 1. 交易日判斷改用全部批次；零筆有效資料 → `failed`（§4.2）。
 2. 新增 `partial`／`failed` 狀態；結束碼僅 `ok`、`skipped_closed` 為 0；前端系統頁狀態色補上
@@ -39,9 +39,10 @@ curl -s -H "Authorization: Bearer $(gcloud auth print-access-token)" \
 依據：`NexTick_Spec.md`（SA v0.3 ＋關卡 1 實測的權威版本）、`evidence/gate1_results.json`、
 `tools/verify_kit.py` 本機檢查結果。假設：單一開發者＋AI 協作；台股交易日 09:00–13:30 是唯一的盤中驗證窗口。
 
-## 優化候選清單（2026-12-18 評估，未排程）
+## 優化候選清單（2026-12-18 評估）
 
-階段 2–4 的功能見 Spec 附錄 A「交付階段」欄，不重複列。以下是全面掃描程式後找到的**額外**候選，依建議優先序：
+階段 2–4 的功能見 Spec 附錄 A「交付階段」欄，不重複列。以下是全面掃描程式後找到的**額外**候選，依建議優先序。
+**2026-12-18 已完成 O1、O2、O3、O5、O10（branch `optimize/round-1`：76 測試全過＋前端 build 成功）；O4、O6–O9 待排。**
 
 | # | 項目 | 問題與證據 | 作法 | 量級 |
 | --- | --- | --- | --- | --- |

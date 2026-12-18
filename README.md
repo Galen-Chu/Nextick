@@ -100,6 +100,17 @@ gcloud config set project $PROJECT
 | 盤中執行 | 交易日 09:00 後看網頁「系統狀態」 | 每輪 `ok`（`partial`／`failed` 不算成功）、`wall_secs` ≤ 120 |
 | 費用 | 帳單頁 | 當月 0 元 |
 
+### 備份（每月，手動）
+
+Firestore 誤刪無法復原，建議每月在 Cloud Shell 匯出一次到 GCS（資料量 MB 級，在免費額度內）：
+
+```bash
+gsutil mb -l asia-east1 gs://$PROJECT-nextick-backup 2>/dev/null || true   # 首次建立 bucket
+gcloud firestore export gs://$PROJECT-nextick-backup --project $PROJECT
+```
+
+還原：`gcloud firestore import gs://$PROJECT-nextick-backup/…（export 時印出的路徑）`。
+
 ### 常見問題
 
 - **重跑腳本**：`deploy_service.sh`、`deploy_jobs.sh` 可重跑（會更新；服務的環境變數採合併，已設的 Client ID 會保留，
