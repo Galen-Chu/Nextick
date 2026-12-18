@@ -2,12 +2,12 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { apiGet, clearToken, getToken, setToken, unauthorizedEvent } from './api';
 import type { AppConfig, Latest, SystemStatus, Watchlist } from './types';
 import { fmtDateTime } from './format';
+import { pollDelayMs } from './polling';
 import Overview from './pages/Overview';
 import WatchlistPage from './pages/WatchlistPage';
 import SystemPage from './pages/SystemPage';
 
 type Tab = 'overview' | 'watchlist' | 'system';
-const POLL_MS = 60_000;
 
 export default function App() {
   const [tab, setTab] = useState<Tab>('overview');
@@ -19,29 +19,45 @@ export default function App() {
   const [loadedAt, setLoadedAt] = useState<Date | null>(null);
   const [themeFilter, setThemeFilter] = useState<string | null>(null);
   const loginRef = useRef<HTMLDivElement>(null);
+  const latestRef = useRef<Latest | null>(null);
 
-  const refresh = useCallback(async () => {
+  const refreshCore = useCallback(async () => {
     try {
-      const [l, w, s] = await Promise.all([
+      const [l, w] = await Promise.all([
         apiGet<Latest>('/api/latest'),
         apiGet<Watchlist>('/api/watchlist'),
-        apiGet<SystemStatus>('/api/system/status'),
       ]);
       setLatest(l);
       setWatchlist(w);
-      setStatus(s);
       setNeedLogin(false);
       setLoadedAt(new Date());
+      latestRef.current = l;
     } catch {
       /* 401 已透過事件處理；其他錯誤保留上一筆畫面（fail-visible：顯示最後更新時間） */
     }
   }, []);
 
+  const refreshStatus = useCallback(async () => {
+    try {
+      setStatus(await apiGet<SystemStatus>('/api/system/status'));
+    } catch {
+      /* 同上：401 走事件、其他錯誤保留上一筆 */
+    }
+  }, []);
+
+  // 輪詢：核心資料每輪都抓；系統狀態只在系統分頁抓（O1）。
+  // 節奏由 pollDelayMs 決定——盤中 60 秒、收盤後退避 5 分鐘（O3）。
   useEffect(() => {
-    refresh();
-    const timer = window.setInterval(refresh, POLL_MS);
-    return () => window.clearInterval(timer);
-  }, [refresh]);
+    let stopped = false;
+    let timer = 0;
+    const tick = async () => {
+      if (stopped) return;
+      await Promise.all([refreshCore(), tab === 'system' ? refreshStatus() : Promise.resolve()]);
+      if (!stopped) timer = window.setTimeout(tick, pollDelayMs(latestRef.current?.generated_at));
+    };
+    void tick();
+    return () => { stopped = true; window.clearTimeout(timer); };
+  }, [tab, refreshCore, refreshStatus]);
 
   useEffect(() => {
     const on401 = () => {
@@ -66,11 +82,11 @@ export default function App() {
       callback: (r) => {
         setToken(r.credential);
         setNeedLogin(false);
-        refresh();
+        refreshCore();
       },
     });
     if (loginRef.current) window.google.accounts.id.renderButton(loginRef.current, {});
-  }, [config, refresh]);
+  }, [config, refreshCore]);
 
   const quotes = latest?.quotes ?? {};
   const ups = Object.values(quotes).filter((q) => (q.change_pct ?? 0) > 0).length;
@@ -85,7 +101,7 @@ export default function App() {
           <div>
             <h1>NexTick 次跳</h1>
             <p className="sub">
-              台股盤中趨勢儀表板　·　最後更新 {fmtDateTime(latest?.generated_at)}　·　每 60 秒輪詢
+              台股盤中趨勢儀表板　·　最後更新 {fmtDateTime(latest?.generated_at)}　·　盤中每 60 秒輪詢
             </p>
           </div>
         </div>
@@ -96,7 +112,7 @@ export default function App() {
         </nav>
         <div className="header-right">
           {getToken() && !needLogin ? (
-            <button className="ghost" onClick={() => { clearToken(); refresh(); }}>登出</button>
+            <button className="ghost" onClick={() => { clearToken(); refreshCore(); }}>登出</button>
           ) : (
             <div ref={loginRef} />
           )}
