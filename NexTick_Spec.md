@@ -210,11 +210,17 @@ Nextick/
    Job 結束碼：`ok`、`skipped_closed` 為 0，其餘非 0（Cloud Run 執行清單顯示失敗，失敗可見）。
 6. 一輪目標 ≤ 120 秒（2026-12-18 由 30 秒放寬：Cloud Run 實測每批十幾秒，見 §10 地雷 8），逾時上限 10 分鐘。
 
-**eod_job（14:40）**
-1. 抓證交所、櫃買 OpenAPI 收盤價，覆蓋當日最後一筆（`official_close`），追加日 K 到 GCS。
-2. 代號核對：觀察清單中不在兩份清單的代號 → `securities.active=false`，並在系統頁提示使用者（不要自動替換代號）。
-3. 以 `nextick/vendor/task_schedule/indicators.py`（自 TASK-Schedule 複製）計算日線指標，新增 RSI(14)。
-4. 階段 3 起：模型推論、滾動評估、Gemini 題材摘要（缺 key 退回樣板）。
+**eod_job（14:40）**（2026-12-18 骨幹上線：步驟 1–2 完成，3–4 開發中）
+1. 抓證交所、櫃買 OpenAPI 收盤價，覆蓋 `latest` 的顯示價（`official_close`，§4.3；
+   `last_trade_price` 不動），追加日 K 到 GCS（`bars/daily/{code}.json`，同日冪等）。
+   交易��以「今日有快照」判斷：無 → `skipped_closed`；單一來源失敗 → `partial`
+   （該市場不覆蓋、不判失效）；兩來源皆失敗或零筆官方收盤 → `failed`（結束碼非 0）。
+2. 代號核對：觀察清單中不在兩份清單的代號 → `securities.active=false`，並在系統頁提示使用者
+   （不要自動替換代號；來源失敗的市場不據此判失效——規則 3）。
+3. 以 `nextick/vendor/task_schedule/indicators.py`（自 TASK-Schedule 複製）計算日線指標，新增 RSI(14)。〔待實作〕
+4. 基準模型（六票趨勢 × KD 時機）每日預測寫入 `predictions/{YYYYMMDD}`
+   （2026-12-18 使用者裁決自階段 3 提前，使預測史及早累積）；滾動評估面板與
+   Gemini 題材摘要（缺 key 退回樣板）屬階段 3。〔待實作〕
 
 ### 5.5 API（FastAPI）
 
@@ -272,7 +278,9 @@ TASK-Schedule 同樣是 MIT 授權、同一作者，可以引用其程式碼，�
   `entry_verdict`、`volume_ratio`（台灣券商慣例參數，勿更改常數）。
 - **新增**：RSI(14)；量能異常（某時點累計量 ÷ 過去 20 個交易日同時點平均，≥ 2 倍警示，需累積 20 天後才啟用）；題材強弱。
 - **VWAP 第一版不做**：MIS 快照沒有可靠的累計成交金額。
-- **模型（階段 3）**：先以 TASK-Schedule 的規則模型（六票趨勢 × KD 時機）當基準模型上線；之後再評估 LightGBM（須確認 Cloud Run Job 記憶體與耗時仍在免費額度）。
+- **模型**：先以 TASK-Schedule 的規則模型（六票趨勢 × KD 時機）當基準模型——**預測寫入提前到階段 2 的 eod_job**
+  （使用者 2026-12-18 裁決：預測史自上線日累積，FR-10 評估面板屆時不必空等）；評估面板與 LightGBM
+  評估屬階段 3（須確認 Cloud Run Job 記憶體與耗時仍在免費額度）。
 - **評估**：walk-forward、禁止使用未來資料；與「明天同今天方向」「永遠猜上漲」兩個基準比較；顯示近 20／60 日命中率。
 
 ---
@@ -316,6 +324,8 @@ TASK-Schedule 同樣是 MIT 授權、同一作者，可以引用其程式碼，�
 - 連續 2 個交易日，每日 10 次快照至少 9 次 `status=ok`（`system/runs` 可查；`partial`、`failed`、`blocked`、交易日的 `skipped_closed` 都不算成功）。
 - 每輪 ≤ 120 秒（2026-12-18 使用者裁決由 30 秒放寬）；0 次 403/429。
 - 第一次驗收（2026-12-16、17）未通過，紀錄見 `docs/HISTORY.md`；修正後重新起算。
+- **實機重驗延後（使用者 2026-12-18 裁決）**：先進階段 2 開發（離線測試驗收），實機驗收項目集中後補
+  （清單見 `docs/PLAN.md`「延後的實機驗收清單」）。補驗通過前，階段 1 的驗收狀態維持「未通過」。
 - 畫面每檔都顯示 `price_kind` 與資料時間；MIS 失敗時顯示「延遲」而非空白或假值。
 - 離線測試（以參考實作的 mock 模式為範本）全部通過。
 - 帳單頁確認當月費用 0。
@@ -353,10 +363,11 @@ TASK-Schedule 同樣是 MIT 授權、同一作者，可以引用其程式碼，�
 
 ## 11. 待使用者決定（遇到時先問）
 
-1. GCP 專案 ID、區域（預設 `asia-east1`），以及帳單與預算告警設定。
-2. 允許登入的 Google 帳號 email。
-3. 各題材目標比重（`config/watchlist.json` 只有核心 80–90%、衛星 10–20% 的總原則）。
-4. NexTick 名稱在 GitHub、npm、PyPI 的可用性與商標查核（若要發佈套件才需要）。
+1. ~~GCP 專案 ID、區域與預算告警~~（2026-12-16 已定並上線：`nextick-517806`、asia-east1）。
+2. ~~允許登入的 Google 帳號 email~~（2026-12-16 已設定）。
+3. 各題材目標比重（`config/watchlist.json` 只有核心 80–90%、衛星 10–20% 的總原則）——未決。
+4. NexTick 名稱在 GitHub、npm、PyPI 的可用性與商標查核（若要發佈套件才需要）——暫不需要。
+5. ~~基準模型預測是否提前到階段 2 eod_job~~（2026-12-18 裁決：提前，見 §6）。
 
 ---
 
@@ -388,6 +399,7 @@ TASK-Schedule 同樣是 MIT 授權、同一作者，可以引用其程式碼，�
 | 2026-12-18 | 驗收修正實作 | 依使用者裁決完成程式修正（branch `fix/phase1-acceptance`）：snapshot_job 抓完全部批次再判交易日、零筆有效資料 → `failed`（§4.2）；新增 `partial` 狀態、結束碼僅 `ok`／`skipped_closed` 為 0（§5.4）；MIS 逾時 30 秒（§4.1）；前端系統頁狀態色（partial→warn、failed→紅）與文案；README 部署後確認表改 `wall_secs` ≤ 120。60 測試全過、verify_kit 全綠；〔待實作〕標記移除。待重新部署（jobs＋服務）與重新驗收 |
 | 2026-12-18 | 優化第一輪 | 依 PLAN 優化候選完成 O1/O2/O3/O5/O10（branch `optimize/round-1`）：API 層 securities 名稱快取與 `?runs=`（削減 Firestore 讀取，避免輪詢超過免費額度）、前端非盤中退避與系統分頁輪詢、`tools/acceptance.py` 驗收判定工具、GitHub Actions CI（事後補正：repo 自 690784b 即有 CI，O5 屬等價覆寫，見 HISTORY）、README 備份指令。API 契約向後相容（新增查詢參數）；76 測試全過。候選清單見 `docs/PLAN.md` |
 | 2026-12-18 | 優化第二輪 | 完成 O4/O6/O7/O8/O9（branch `optimize/round-2`）：快照 `expireAt`＋Firestore TTL 一年保留（§5.3 已補，NFR-02）、snapshot/latest 同 batch、google 模式缺 Client ID fail-closed（503）、401 時 One Tap 靜默換發、echarts 按需註冊（bundle -51%）、MIS 契約測試 fixture（地雷 1）。91 測試全過 |
+| 2026-12-18 | 階段 2 開工＋驗收延後裁決 | 使用者裁決：實機驗收延後（清單見 `docs/PLAN.md`），先進階段 2 開發（離線測試驗收）；§11 裁決基準模型預測提前到 eod_job（§6 更新）。第一塊（branch `phase2/eod`）：eod_job 骨幡——OpenAPI Adapter×2、官方收盤覆蓋、日 K（GCS/local，冪等）、代號核對（來源失敗不判失效）、`nextick-eod` Job 與 14:40 排程進 deploy 腳本。§5.4 eod_job 步驟 1–2 完成、3–4 標〔待實作〕；105 測試全過。TPEX 價量欄位名以實機首跑為準 |
 
 ---
 

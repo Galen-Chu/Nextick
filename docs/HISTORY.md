@@ -114,3 +114,24 @@
   （名稱 `CI`；backend＝requirements-dev＋pytest＋verify_kit、frontend＝npm ci＋build），且每個 push 全綠。
   本輪 O5 在未察覺下以等價內容覆寫該檔——已還原 workflow 名稱 `CI` 並補回 pip cache，無功能損失；
   PLAN O5 與 Spec §13 的「repo 無 CI」敘述一併更正。教訓：盤點 repo 時根目錄的隱藏目錄（`.github/`）也要看。
+
+## 2026-12-18（續五）　階段 2 開工；實機驗收延後（branch `phase2/eod`）
+
+### 使用者裁決
+
+1. **實機驗收延後**：暫無時間於 GCP 實機驗收，先進階段 2 開發（離線測試驗收）；
+   實機項目集中後補（清單：部署兩腳本＋TTL、階段 1 重驗、eod 首跑、One Tap、警示通知、月帳單——見 PLAN）。
+2. **基準模型預測提前到階段 2 eod_job**（§11 原待決）：預測史自上線日累積，FR-10 不空等。
+
+### eod_job 骨幡（本日完成，105 測試全過、verify_kit 全綠、前端 build 成功）
+
+- `nextick/adapters/twse_openapi.py`／`tpex_openapi.py`（§4.4 端點；TPEX 價量欄位名以輪詢候選處理，
+  **實際欄位名待實機首跑確認**——錯了改 `PRICE_CANDIDATES` 一處即可）。
+- `nextick/storage/bars.py`：LocalBars＋GcsBars（`gs://{project}-nextick`，deploy_jobs.sh 建 bucket），
+  同日重跑冪等。
+- `nextick/jobs/eod_job.py`：官方收盤覆蓋（`official_close`、`last_trade_price` 不動、漲幅重算）、
+  日 K 追加、代號核對（`active=false`＋系統頁可見；**來源失敗的市場不判失效**）、
+  狀態 `ok/partial/failed/skipped_closed` 與結束碼同 §5.4。交易日以「今日有快照」判斷。
+- 部署：`deploy_jobs.sh` 部署 `nextick-eod`、`scheduler.sh` 建 14:40 排程（免費額度 2/3 個）。
+- Spec §5.4 步驟 3（指標＋RSI）與步驟 4（基準預測）標〔待實作〕——階段 2 下一塊，連同
+  vendor 複製 TASK-Schedule `indicators.py`（來源 HEAD `fd3d233`）。
