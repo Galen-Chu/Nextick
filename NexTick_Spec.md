@@ -198,6 +198,8 @@ Nextick/
 | `indicators/{YYYYMMDD}` | 當日全部標的的日線指標（一個文件） | 每日 1 次 |
 | `alert_rules/{id}`、`alert_events/{YYYYMMDD}` | 警示規則與觸發紀錄 | 低 |
 | `predictions/{YYYYMMDD}`、`evaluations/{model}` | 模型預測與滾動評估（階段 3） | 每日 1 次 |
+| `reports/{YYYYMMDD}`、`fundamentals/{YYYYMMDD}` | 題材摘要（含 FR-11 日報連結）與基本面（階段 3） | 每日 1 次 |
+| `volume_baselines/{YYYYMMDD}` | 量能基準（FR-07）：每 slot 的 20 日同時點平均；含未就緒標記 | 每日 1 次 |
 | `system/runs/{run_id}` | 每次 Job 的耗時、成功檔數、錯誤、price_kind 分布 | 每日約 11 次 |
 
 - 日 K 歷史放 Cloud Storage：`bars/daily/{code}.json`（每日盤後追加）。
@@ -214,7 +216,12 @@ Nextick/
 2. 判斷交易日（§4.2）：休市 → `skipped_closed` 結束；一筆都沒抓到 → `failed` 結束。
 3. 依 §4.3 計算顯示價；更新 `last_trade_price`。
 4. 計算題材強弱（成員顯示價漲跌幅等權平均）與警示，寫入 Firestore。
-5. 寫 `system/runs`，`status` 取值：
+5. 量能異常標記（FR-07，2026-12-18 實作）：報價加 `vol_ratio`（當時點累計量 ÷ 近
+   20 個交易日同時點平均）與 `vol_spike`（≥2 倍）；基準每日第一輪計算一次、存
+   `volume_baselines/{date}`（之後各輪讀同一份，控制讀取量）；歷史 <20 交易日存
+   「未就緒」標記本日不再重試；單一時點參與天數 <10 不出比值（規則 3）；
+   best-effort——儲存層失敗只記 errors，不影響本輪狀態。
+6. 寫 `system/runs`，`status` 取值：
    - `ok`：全部批次成功（101 檔皆本輪取得）
    - `partial`：部分批次重試後仍失敗、有標的沿用上一筆（`stale`）——**驗收不算成功**
    - `failed`：一筆都沒抓到（零筆有效資料，§4.2）
@@ -255,6 +262,7 @@ Nextick/
 | `GET /api/themes`、`GET /api/themes/{id}` | 題材與成員 |
 | `GET /api/securities/{code}/bars?interval=30m\|1d` | 30 分 K（由快照組成）、日 K |
 | `GET /api/securities/{code}/indicators` | 指標序列 |
+| `GET /api/securities/{code}/backtest?horizon=` | FR-14 策略回測（六票趨勢分桶前瞻統計；日 K 不足如實回 empty） |
 | `GET/POST/PUT/DELETE /api/alerts/rules` | 警示規則 |
 | `GET /api/alerts/events?since=` | 觸發紀錄（前端輪詢後發瀏覽器通知） |
 | `GET /api/predictions/latest`、`GET /api/evaluation` | FR-09／10（已上線；關卡 3：未顯著優於基準前，預測只出現在評估頁） |
@@ -266,13 +274,18 @@ Nextick/
 ### 5.6 前端頁面
 
 1. **總覽**：15 題材熱力圖，依 4 個分類分區（`config/watchlist.json` 的 `categories`）、大盤狀態、最後更新時間。
-2. **觀察清單**：表格（代號、名稱、顯示價＋價格類型標籤、漲跌幅、累計量、資料時間），可依題材篩選與排序。
+2. **觀察清單**：表格（代號、名稱、顯示價＋價格類型標籤、漲跌幅、累計量＋量比（FR-07，
+   ≥2 倍另標「量能異常」）、資料時間），可依題材篩選與排序。
 3. **個股頁**：30 分 K＋日 K（lightweight-charts，Apache-2.0 出處標示於頁尾）、MA／KD／MACD／RSI、基本面（階段 3）。
    **詮釋（2026-12-18 實作）**：30 分圖以快照顯示價連線＋量差長條呈現（MIS 無每 30 分真實 OHLC，
    不畫 K 棒以免誤導——規則 3／4）；日 K 為官方 OHLCV candles＋可切換 MA5/20/60 疊圖與
    RSI14／KD 子圖（FR-06）；指標為最近盤後讀數。基本面 chips：殖利率／本益比／股價淨值比／
    每股股利（上櫃來源）／月營收（億元＋年增%，MOPS 千元換算）；EPS 與除息日無來源欄位，
-   如實不顯示（規則 3）。
+   如實不顯示（規則 3）。五檔列附量比（FR-07，≥2 倍標「量能異常」）。
+   **策略回測（FR-14，2026-12-18 實作）**：六票趨勢分桶（全部／多頭／盤整／空頭）的前瞻
+   horizon 日統計（樣本數、平均報酬、勝率、最差十分位、平均區間內最大回落）；演算法自
+   TASK-Schedule `backtest_summary` 複製（§5.7，輸入形態改日 K 列表、對照測試釘住）；
+   日 K <105 根如實顯示樣本不足。
 4. **警示**：規則管理（價格、漲跌幅、RSI、KD 交叉）；開啟頁面時每 60 秒輪詢，觸發時跳瀏覽器通知。
    **實作註記**：同一規則同日僅首次觸發（去重）；延遲（stale）／待補資料不觸發；價格與漲跌幅在
    snapshot 盤中評估、RSI／KD 交叉在 eod 盤後評估。
@@ -385,6 +398,11 @@ FR-13（上市＋上櫃估值、月營收——EPS／除息日無來源欄，如
 
 ### 階段 4：優化（持續）
 策略回測、效能調校、量能異常（累積 20 天後啟用）。
+2026-12-18 進度：FR-07（量能異常標記——基準每日計算一次存 `volume_baselines`，歷史 <20 日
+未就緒、單時點 <10 天不出比值）、FR-14（策略回測——vendor 複製 TASK-Schedule
+`backtest_summary`＋`/api/securities/{code}/backtest`＋個股頁回測表）、前端 code-splitting
+（首屏 bundle 763→581KB，lightweight-charts 173KB 移入個股頁 chunk）已實作，204 離線測試
+全過；FR-07 與 FR-14 的實際數值需日 K／快照史累積後才有（上線初期如實顯示未就緒／樣本不足）。
 
 ---
 
@@ -450,6 +468,7 @@ FR-13（上市＋上櫃估值、月營收——EPS／除息日無來源欄，如
 | 2026-12-18 | 階段 2 第三塊：警示與個股頁 | 警示系統（FR-08）：8 種規則（價格/漲跌幅盤中、RSI/KD 交叉盤後）、同規則同日去重、stale 不觸發、CRUD API＋事件查詢；前端警示頁（60 秒輪詢＋瀏覽器通知，首載不回放）。個股頁（FR-02/03/06）：30 分圖＝快照顯示價連線（MIS 無真實 30 分 OHLC，詮釋記於 §5.6）、日 K＝官方 candles、五檔最佳買賣、指標讀數；lightweight-charts 4.2.3（Apache-2.0，出處標示）。熱力圖 tooltip 補題材成交量（FR-05 完整版）。§5.5 階段 2 端點全數上線。149 測試全過；FR-06「參數可調」暫以固定讀數呈現，調整 UI 待驗收回饋 |
 | 2026-12-18 | 階段 2 邊角＋階段 3 | 邊角：FR-06 完成——個股頁 MA5/20/60 疊圖切換、RSI14/KD 子圖切換（indicators?series=1）。階段 3（branch `phase3/model`）：FR-09/10 預測查詢與評估面板（雙基準比較、近 20/60 命中率、關卡 3 門檻＝樣本 ≥20 且 ≥基準+5pp，§6 已記定義；bars 10 分鐘快取）；FR-12 題材摘要（官方價重算強弱→Gemini REST，缺 key/失敗退確定性樣板，key 只走環境變數）；FR-13 上市估值（BWIBBU_ALL 欄位輪詢待實機；上櫃待補；月營收未含）。FR-11 日報連結待使用者提供輸出位置（§11-6）。173 測試全過 |
 | 2026-12-18 | 階段 3 收尾：上櫃估值＋月營收＋日報連結（branch `phase3/fundamentals`） | FR-13 補齊：上櫃估值（TPEX peratio）、月營收（上市 t187ap05_L／上櫃 mopsfin_t187ap05_O，四來源各自 best-effort 合併，單位千元→前端億元）；FR-11 實作（§11-6 使用者答覆 Drive「ScheduleReport」）：Drive API v3 取資料夾最近檔案連結進 `reports/{date}.daily_report`，服務帳戶 impersonation 換 drive.readonly，失敗只記錄。**欄位名以官方 swagger＋單次實測 GET 釘住（§4.4）**，並據此更正兩處：BWIBBU_ALL 實際鍵為 PEratio/DividendYield/PBratio 且無 EPS（原輪詢候選全落空——上市估值本會全空）；TPEX 成交量＝TradingShares（原 TradeVolume 候選不存在——上櫃日 K 量本會全空）。eod 測試加 autouse fixture 杜絕基本面來源的意外連網。189 測試全過 |
+| 2026-12-18 | 階段 4 第一輪（branch `phase4/optimize`） | FR-07 量能異常：snapshot_job 計算當時點累計量 ÷ 近 20 交易日同時點平均（`domain/volume.py`；基準每日第一輪計算一次存 `volume_baselines/{date}`，歷史 <20 日存未就緒標記；單時點 <10 天不出比值），報價帶 vol_ratio／vol_spike，觀察清單與個股頁顯示。FR-14 策略回測：vendor 複製 TASK-Schedule `analysis.backtest_summary`（§5.7，輸入改日 K 列表；與來源版本同輸入比對一致後以 PINNED 釘住）＋`/api/securities/{code}/backtest`＋個股頁回測表（分桶統計，樣本不足如實顯示）。效能：前端 React.lazy 分 chunk（首屏 763→581KB，lightweight-charts 173KB 移入個股頁 chunk）。204 測試全過 |
 
 ---
 

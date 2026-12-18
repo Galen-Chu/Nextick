@@ -1,12 +1,26 @@
 # NexTick — 開發時程規劃
 
-版本：2026-12-15（評估版），2026-12-18 更新現況　狀態：階段 1 已上線（**實機重驗延後**）；優化兩輪完成；階段 2 開發完成；**階段 3 全部完成（189 測試全過，branch `phase3/fundamentals`），待實機驗收**（見下方「下一步」）
+版本：2026-12-15（評估版），2026-12-18 更新現況　狀態：階段 1 已上線（**實機重驗延後**）；優化兩輪＋階段 2、3 全部完成；**階段 4 第一輪完成（FR-07/FR-14/前端切割，204 測試全過，branch `phase4/optimize`），待實機驗收**（見下方「下一步」）
 
 ## 下一步（2026-12-18，交接給下一位 Agent）
 
 **使用者裁決（2026-12-18）**：暫無時間於 GCP 實機驗收——先開發、離線測試驗收，
 實機驗收項目集中後補（清單見下）。FR-11 日報位置已答覆（Google Drive「ScheduleReport」，
 走服務帳戶 OAuth），已實作。
+
+**階段 4 第一輪進度**（branch `phase4/optimize`）——**開發完成，數值待資料累積**：
+- [x] FR-07 量能異常：報價帶 `vol_ratio`（當時點累計量 ÷ 近 20 交易日同時點平均）與
+      `vol_spike`（≥2 倍）；基準每日第一輪計算一次存 `volume_baselines/{date}`（讀取量
+      約 210 次/日）；歷史 <20 交易日未就緒、單時點 <10 天不出比值（不捏造）；
+      觀察清單（量比 ×n.n＋異常標記）與個股頁五檔列顯示
+- [x] FR-14 策略回測：vendor 複製 TASK-Schedule `backtest_summary`（輸入改日 K 列表，
+      與來源同輸入比對一致後 PINNED 釘住）＋`/api/securities/{code}/backtest`＋
+      個股頁回測表（全部/多頭/盤整/空頭 × 樣本/平均報酬/勝率/最差十分位/區間回落）；
+      日 K <105 根如實顯示樣本不足
+- [x] 效能：前端 React.lazy 分 chunk——首屏 763→581KB，lightweight-charts 173KB 移入
+      個股頁 chunk（按需載入）
+- [ ] FR-07／FR-14 的實際數值：需快照史滿 20 交易日／日 K 滿 105 根（上線後自然累積，
+      無需開發）；歷史日 K 回補（盤後 OpenAPI）仍未排程——要加速再評估
 
 **階段 3 進度**——**全部完成（`phase3/model`＋`phase3/fundamentals` 兩分支），待實機驗收**：
 - [x] 邊角 FR-06：個股頁指標顯示切換（MA5/20/60 疊日 K、RSI14 與 KD 子圖開關；`?series=1`）
@@ -25,9 +39,10 @@
       TradingShares（原 TradeVolume 不存在，上櫃日 K 量本會全空）
 - [x] 階段 2 全部項目（`phase2/eod`，149→173→189 測試）
 
-**下一步（開發面）**：階段 3 已全數完成——無待決 blocked 項；下一步為階段 4（策略回測、
-效能調校、量能異常需 20 交易日累積）或依使用者指示。
-**下一步（實機）**：下方清單 7 項（部署含階段 2＋3 全部；Gemini key 與 Drive 設定見 README）。
+**下一步（開發面）**：階段 4 屬「持續優化」——FR-07／FR-14 數值待資料累積後檢視；
+剩餘可選項：歷史日 K 回補（加速 FR-10/14 有意義數字）、大盤與籌碼面板（§5.7 建議清單，
+屬新功能範圍）——依使用者指示。
+**下一步（實機）**：下方清單 7 項（部署含階段 2＋3＋4 全部；Gemini key 與 Drive 設定見 README）。
 
 **延後的實機驗收清單（補驗時按序執行；全部通過前階段 1 不算驗收通過）**：
 
@@ -36,10 +51,12 @@
 3. 階段 1 重驗收：連續 2 個交易日後 `python3 tools/acceptance.py nextick-517806`（§9 標準：每日 ≥9 ok、≤120 秒、0 次 403/429）。
 4. 部署 eod：`deploy_jobs.sh` 已含 `nextick-eod` Job 與 14:40 排程；非交易日首跑回 `skipped_closed` 屬正常；盤後跑一次確認 `official_close` 覆蓋與代號核對。
 5. One Tap 靜默換發：開頁面逾 1 小時（token 過期）後觀察自動換發。
-6. 階段 2＋3 實機項目：警示觸發後 60 秒內收到瀏覽器通知（§9）；個股頁 30 分/日 K、
-   指標切換與基本面 chips（估值＋月營收）；eod 後 latest 覆蓋為 official_close；
-   上櫃日 K 量有值（TradingShares 修正）；設 `NEXTICK_GEMINI_KEY` 後 eod 摘要為 Gemini 版、
-   無 key 為樣板；設 `NEXTICK_DRIVE_FOLDER_ID`（＋共用資料夾給 SA）後模型頁出現日報連結。
+6. 階段 2＋3＋4 實機項目：警示觸發後 60 秒內收到瀏覽器通知（§9）；個股頁 30 分/日 K、
+   指標切換、基本面 chips（估值＋月營收）與回測表（初期如實顯示樣本不足）；eod 後 latest
+   覆蓋為 official_close；上櫃日 K 量有值（TradingShares 修正）；設 `NEXTICK_GEMINI_KEY`
+   後 eod 摘要為 Gemini 版、無 key 為樣板；設 `NEXTICK_DRIVE_FOLDER_ID`（＋共用資料夾給 SA）
+   後模型頁出現日報連結；快照滿 20 交易日後量比出現（未滿前系統紀錄有 volume_baselines
+   未就緒標記屬正常）。
 7. 12 月（與之後每月）帳單確認 0 元；GCS bars 用量對照 §7。
 
 **診斷工具（重新驗收時若再出現 partial，查各批錯誤類型是 Timeout 還是連線重置）**：
@@ -137,6 +154,8 @@ curl -s -H "Authorization: Bearer $(gcloud auth print-access-token)" \
 - [x] 階段 1 驗收修正（交易日判斷、partial/failed、逾時 30 秒）——2026-12-18 完成，已併入 main
 - [x] 階段 2（`phase2/eod`）與階段 3（`phase3/model`＋`phase3/fundamentals`）開發——
       2026-12-18 完成，189 測試全過；階段 3 範圍（FR-06/09/10/12/13/11）全數實作
+- [x] 階段 4 第一輪（`phase4/optimize`：FR-07 量能異常、FR-14 策略回測、前端切割）——
+      2026-12-18 完成，204 測試全過
 
 ## 2026-12-15 本次文件異動
 

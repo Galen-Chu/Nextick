@@ -258,3 +258,45 @@
 
 Drive 全鏈路（共用資料夾→TokenCreator→env→模型頁連結）與 Gemini 首跑，併入 PLAN 延後
 清單第 6 項；README 已寫完整設定步驟（三步）。EPS／除息日無免費來源欄位，如實不顯示。
+
+## 2026-12-18（續八）　階段 4 第一輪：量能異常、策略回測、前端切割（branch `phase4/optimize`）
+
+使用者指示「可以繼續下一階段」（階段 4：策略回測、效能調校、量能異常）。
+204 測試全過、verify_kit 全綠、前端 build 成功（首屏 763→581KB）。
+
+### FR-07 量能異常（Spec §6：某時點累計量 ÷ 近 20 個交易日同時點平均，≥2 倍警示）
+
+- `nextick/domain/volume.py`：`collect_past_day_dates()`（往回找有快照的交易日，上限 45
+  日曆天）、`build_baseline()`（每 slot 每 code 的 20 日平均；code 取最新一天清單、缺值不計、
+  同日重複 slot 只算一次；<20 天回 None）、`attach_volume_flags()`（vol_ratio 二位小數、
+  ≥2 標 vol_spike；未就緒/時點不在基準/參與天數 <10/分母 0 一律不標——規則 3）。
+- snapshot_job 新增步驟 5：基準**每日只計算一次**（當日尚無/僅 1 個 slot 時），存
+  `volume_baselines/{date}`（Firestore 讀取 ≈210 次/日：首輪掃 20 天各 10 slot、
+  其餘各輪 1 次）；不足 20 日存 `ready:false` 標記本日不重試；整段 best-effort 包 try，
+  儲存層失敗只記 errors。run 摘要加 `vol_spikes` 計數。
+- 前端：觀察清單累計量欄加「量比 ×n.n」（≥2 另加「量能異常」紅標）、個股頁五檔列同款。
+
+### FR-14 策略回測（§5.7 複製 TASK-Schedule `backtest_summary`）
+
+- `nextick/vendor/task_schedule/backtest.py`：自 `Investigation_Intelligence/analysis.py`
+  @fd3d233 複製，輸入形態自 {date:[o,h,l,c,v]} 改為日 K 列表；演算法與常數不改
+  （MIN_SESSIONS＋horizon＋20 門檻、六票趨勢分桶、fwd/mdd/p10 定義）。
+- **對照**：同一組 150 根固定種子日 K 同時餵來源版（D:\TASK-Schedule @fd3d233）與改寫版，
+  輸出完全一致後以 PINNED 值釘進 `tests/test_vendor_backtest.py`（改寫需重產並記 §13）。
+- API `/api/securities/{code}/backtest?horizon=`（5–60 夾限）；個股頁回測表
+  （全部/多頭/盤整/空頭 × 樣本/平均報酬/勝率/最差十分位/平均區間回落）；日 K <105 根
+  如實顯示「樣本不足，自 eod_job 上線起累積」。
+
+### 效能：前端 code-splitting
+
+- App.tsx 對 StockPage/ModelPage/AlertsPage/SystemPage 改 `React.lazy`＋Suspense：
+  lightweight-charts（173KB gzip 55KB）移入個股頁 chunk 按需載入，首屏 bundle
+  763KB→581KB（gzip 253→196KB）。總覽（echarts）維持首屏同步載入（預設分頁）。
+
+### 測試（189→204）
+
+- `tests/test_volume.py`（10）：collect/baseline/attach 的門檻與邊界（含 ≥2 含界、
+  分母 0、天數不足、時點不在基準、同日重複 slot、最新日 code 清單）。
+- `tests/test_snapshot_job.py` 加 `TestVolumeSpike`（2）：種 20 個過去交易日的 1030 slot →
+  快照後 2330（2.5×）標異常、3081 比值 1.0；種 5 天 → 未就緒標記、無比值。
+- `tests/test_vendor_backtest.py`（3）＋`tests/test_api.py` 加回測端點（足夠/不足）。
