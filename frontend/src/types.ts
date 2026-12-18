@@ -15,6 +15,8 @@ export interface Quote {
   data_time: string | null;
   bid1?: number | null;  // 五檔最佳買價（FR-03）
   ask1?: number | null;
+  vol_ratio?: number | null;   // 量能異常（FR-07）：當時點累計量 ÷ 近 20 日同時點平均
+  vol_spike?: boolean;         // ≥ 2 倍
   source?: string;
   themes?: string[];
 }

@@ -1,14 +1,16 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react';
 import { apiGet, clearToken, getToken, setToken, unauthorizedEvent } from './api';
 import type { AppConfig, Latest, SystemStatus, Watchlist } from './types';
 import { fmtDateTime } from './format';
 import { pollDelayMs } from './polling';
 import Overview from './pages/Overview';
 import WatchlistPage from './pages/WatchlistPage';
-import SystemPage from './pages/SystemPage';
-import StockPage from './pages/StockPage';
-import AlertsPage from './pages/AlertsPage';
-import ModelPage from './pages/ModelPage';
+// 效能（階段 4）：非首頁延後載入——lightweight-charts 只在個股頁 chunk，
+// 首屏 bundle 不含圖表庫。
+const SystemPage = lazy(() => import('./pages/SystemPage'));
+const StockPage = lazy(() => import('./pages/StockPage'));
+const AlertsPage = lazy(() => import('./pages/AlertsPage'));
+const ModelPage = lazy(() => import('./pages/ModelPage'));
 
 type Tab = 'overview' | 'watchlist' | 'stock' | 'alerts' | 'model' | 'system';
 
@@ -148,14 +150,16 @@ export default function App() {
             setThemeFilter={setThemeFilter}
             onPickStock={(c) => { setStockCode(c); setTab('stock'); }} />
         )}
-        {tab === 'stock' && stockCode && (
-          <StockPage code={stockCode}
-            quote={latest?.quotes?.[stockCode] ?? null}
-            onBack={() => setTab('watchlist')} />
-        )}
-        {tab === 'alerts' && <AlertsPage watchlist={watchlist} />}
-        {tab === 'model' && <ModelPage watchlist={watchlist} />}
-        {tab === 'system' && <SystemPage status={status} />}
+        <Suspense fallback={<p className="dim">載入中…</p>}>
+          {tab === 'stock' && stockCode && (
+            <StockPage code={stockCode}
+              quote={latest?.quotes?.[stockCode] ?? null}
+              onBack={() => setTab('watchlist')} />
+          )}
+          {tab === 'alerts' && <AlertsPage watchlist={watchlist} />}
+          {tab === 'model' && <ModelPage watchlist={watchlist} />}
+          {tab === 'system' && <SystemPage status={status} />}
+        </Suspense>
       </main>
 
       <footer className="footer">

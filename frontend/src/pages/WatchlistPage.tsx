@@ -99,7 +99,15 @@ export default function WatchlistPage({ latest, watchlist, themeFilter, setTheme
                 <td className="mono">{fmtPrice(q.price)}</td>
                 <td><PriceKindTag kind={q.price_kind} /></td>
                 <td className={`mono ${pctClass(q.change_pct)}`}>{fmtPct(q.change_pct)}</td>
-                <td className="mono">{fmtVolume(q.cum_volume_lots)}</td>
+                <td className="mono">
+                  {fmtVolume(q.cum_volume_lots)}
+                  {q.vol_ratio != null && (
+                    <span className="vol-ratio" title="量比：當時點累計量 ÷ 近 20 日同時點平均（FR-07）">
+                      {' '}×{q.vol_ratio.toFixed(1)}
+                    </span>
+                  )}
+                  {q.vol_spike && <span className="tag bad">量能異常</span>}
+                </td>
                 <td className="mono dim">{fmtTime(q.data_time)}</td>
               </tr>
             ))}

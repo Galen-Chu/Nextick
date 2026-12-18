@@ -25,6 +25,14 @@ interface SeriesPayload {
   d?: (number | null)[];
 }
 
+interface BacktestBucket { n: number; mean: number; win: number; p10: number; mdd: number; }
+interface BacktestDoc {
+  horizon?: number; start?: string; end?: string;
+  all?: BacktestBucket; bull?: BacktestBucket | null;
+  range?: BacktestBucket | null; bear?: BacktestBucket | null;
+  empty?: boolean; reason?: string;
+}
+
 interface Fundamentals {
   yield_rate?: number | null; per?: number | null; pbr?: number | null;
   dividend?: number | null; date?: string | null;
@@ -45,6 +53,7 @@ export default function StockPage({ code, quote, onBack }: Props) {
   const [bars, setBars] = useState<BarsResponse | null>(null);
   const [ind, setInd] = useState<(IndicatorSnapshot & { series?: SeriesPayload }) | null>(null);
   const [fund, setFund] = useState<Fundamentals | null>(null);
+  const [bt, setBt] = useState<BacktestDoc | null>(null);
   const [show, setShow] = useState({ ma5: false, ma20: true, ma60: false, rsi: true, kd: false });
   const chartRef = useRef<HTMLDivElement>(null);
   const rsiRef = useRef<HTMLDivElement>(null);
@@ -68,6 +77,8 @@ export default function StockPage({ code, quote, onBack }: Props) {
       .then(setInd).catch(() => { /* 指標待 eod 累積 */ });
     apiGet<Fundamentals>(`/api/securities/${code}/fundamentals`)
       .then(setFund).catch(() => { });
+    apiGet<BacktestDoc>(`/api/securities/${code}/backtest`)
+      .then(setBt).catch(() => { /* 回測待日 K 累積 */ });
   }, [code]);
 
   const series = ind?.series;
@@ -186,6 +197,10 @@ export default function StockPage({ code, quote, onBack }: Props) {
           五檔（最佳）：買 {quote?.bid1 != null ? fmtPrice(quote.bid1) : '—'}
           {'　'}賣 {quote?.ask1 != null ? fmtPrice(quote.ask1) : '—'}
           {'　'}量 {quote?.cum_volume_lots != null ? fmtVolume(quote.cum_volume_lots) : '—'}
+          {quote?.vol_ratio != null && (
+            <span className="vol-ratio">　量比 ×{quote.vol_ratio.toFixed(1)}</span>
+          )}
+          {quote?.vol_spike && <span className="tag bad">量能異常</span>}
         </div>
       </div>
 
@@ -254,6 +269,43 @@ export default function StockPage({ code, quote, onBack }: Props) {
           待補（上市估值＝證交所 BWIBBU_ALL、上櫃估值＝櫃買 peratio、月營收＝MOPS t187ap05，
           皆由 eod_job 盤後寫入；當日來源失敗或缺值如實顯示待補）。
         </p>
+      )}
+
+      <h2 className="section-title">策略回測（六票趨勢，前瞻 {bt?.horizon ?? 20} 日）</h2>
+      {bt?.empty || !bt?.all ? (
+        <p className="dim">
+          {bt?.reason ?? '日 K 樣本不足（回測需 ≥ 105 個交易日，自 eod_job 上線起累積）。'}
+        </p>
+      ) : (
+        <>
+          <div className="table-wrap">
+            <table>
+              <thead>
+                <tr><th>進場時趨勢</th><th>樣本</th><th>平均報酬</th><th>勝率</th><th>最差十分位</th><th>平均區間回落</th></tr>
+              </thead>
+              <tbody>
+                {([['all', '全部'], ['bull', '多頭'], ['range', '盤整'], ['bear', '空頭']] as const)
+                  .map(([k, label]) => {
+                    const b = bt[k];
+                    return (
+                      <tr key={k}>
+                        <td>{label}</td>
+                        <td className="mono">{b?.n ?? '—'}</td>
+                        <td className={`mono ${b ? pctClass(b.mean) : ''}`}>{b ? `${b.mean >= 0 ? '+' : ''}${b.mean}%` : '—'}</td>
+                        <td className="mono">{b ? `${b.win}%` : '—'}</td>
+                        <td className={`mono ${b ? pctClass(b.p10) : ''}`}>{b ? `${b.p10}%` : '—'}</td>
+                        <td className="mono dim">{b ? `${b.mdd}%` : '—'}</td>
+                      </tr>
+                    );
+                  })}
+              </tbody>
+            </table>
+          </div>
+          <p className="dim notes-p">
+            樣本區間 {bt.start}～{bt.end}：每個可評估日依當時六票趨勢分桶，統計其後 {bt.horizon} 個交易日的
+            報酬與區間內自進場日起的最大回落（僅供參考，不構成投資建議；演算法自 TASK-Schedule 複製）。
+          </p>
+        </>
       )}
     </section>
   );

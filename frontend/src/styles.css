@@ -109,6 +109,8 @@ tr.clickable:hover td { background: #f1f5f7; }
 .toolbar .chip-on { background: var(--ink); color: #fff; }
 .report-text { white-space: pre-line; background: var(--card); border: 1px solid var(--line);
   border-radius: 10px; padding: 12px 16px; margin: 8px 0; }
+.vol-ratio { color: #6d4c00; font-size: 0.85em; }
+.vol-ratio + .tag.bad { margin-left: 4px; }
 
 @media (max-width: 720px) {
   .header { gap: 10px; }
