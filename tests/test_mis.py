@@ -2,7 +2,8 @@
 import pytest
 
 from nextick.adapters.base import HttpError, MisBlocked
-from nextick.adapters.mis import MIS_API, MIS_HOME, MisAdapter
+from nextick.adapters.mis import MIS_API, MIS_HOME, Fetcher, MisAdapter
+from nextick.settings import Settings
 
 
 class StubFetcher:
@@ -87,3 +88,26 @@ class TestResolveMarkets:
         found, unresolved, _ = ad.resolve_markets(["9999"])
         assert found == {}
         assert unresolved == ["9999"]
+
+
+class TestTimeout:
+    """§4.1：逾時 30 秒（2026-12-18 由 15 秒調整，地雷 8）；批次 40、間隔 1 秒、重試 1 次不變。"""
+
+    def test_fetcher_default_timeout_is_30(self):
+        assert Fetcher().timeout == 30
+
+    def test_adapter_default_timeout_is_30(self):
+        assert MisAdapter().fetcher.timeout == 30
+
+    def test_adapter_timeout_reaches_fetcher(self):
+        assert MisAdapter(timeout=30).fetcher.timeout == 30
+
+    def test_settings_default_timeout_is_30(self, monkeypatch):
+        monkeypatch.delenv("NEXTICK_MIS_TIMEOUT", raising=False)
+        assert Settings.from_env().mis_timeout == 30
+
+    def test_throttle_limits_unchanged(self, monkeypatch):
+        for k in ("NEXTICK_MIS_BATCH", "NEXTICK_MIS_PAUSE", "NEXTICK_MIS_RETRIES"):
+            monkeypatch.delenv(k, raising=False)
+        s = Settings.from_env()
+        assert s.mis_batch == 40 and s.mis_pause == 1.0 and s.mis_retries == 1

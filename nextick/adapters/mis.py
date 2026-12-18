@@ -26,7 +26,7 @@ MIS_API = "https://mis.twse.com.tw/stock/api/getStockInfo.jsp"
 class Fetcher:
     """HTTP 取 JSON。回傳 (data, 耗時秒)。port 自 probe_gate1.Fetcher。"""
 
-    def __init__(self, timeout: int = 15):
+    def __init__(self, timeout: int = 30):
         self.timeout = timeout
         self.jar = http.cookiejar.CookieJar()
         self.opener = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(self.jar))
@@ -69,8 +69,8 @@ class MisAdapter:
     name = "mis"
 
     def __init__(self, fetcher: Fetcher | None = None, batch: int = 40, pause: float = 1.0,
-                 retries: int = 1, sleeper: Callable[[float], None] = time.sleep):
-        self.fetcher = fetcher or Fetcher()
+                 retries: int = 1, timeout: int = 30, sleeper: Callable[[float], None] = time.sleep):
+        self.fetcher = fetcher or Fetcher(timeout=timeout)
         self.batch = batch
         self.pause = pause
         self.retries = retries

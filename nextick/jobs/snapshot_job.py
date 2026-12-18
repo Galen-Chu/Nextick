@@ -108,7 +108,7 @@ def run_snapshot(settings: Settings | None = None, adapter: MisAdapter | None = 
     watchlist = load_watchlist(settings.watchlist_path)
     codes = watchlist["unique_codes"]
     adapter = adapter or MisAdapter(batch=settings.mis_batch, pause=settings.mis_pause,
-                                    retries=settings.mis_retries)
+                                    retries=settings.mis_retries, timeout=settings.mis_timeout)
     repo = repo or build_repo(settings)
 
     date, slot = date_str(now), slot_str(now)

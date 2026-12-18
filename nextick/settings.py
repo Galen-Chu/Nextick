@@ -49,7 +49,7 @@ class Settings:
             google_client_id=_env("NEXTICK_GOOGLE_CLIENT_ID"),
             mis_batch=min(int(_env("NEXTICK_MIS_BATCH", "40")), MIS_BATCH_MAX),
             mis_pause=max(float(_env("NEXTICK_MIS_PAUSE", "1.0")), MIS_PAUSE_MIN),
-            mis_timeout=int(_env("NEXTICK_MIS_TIMEOUT", "15")),
+            mis_timeout=int(_env("NEXTICK_MIS_TIMEOUT", "30")),
             mis_retries=min(int(_env("NEXTICK_MIS_RETRIES", "1")), MIS_RETRIES_MAX),
         )
 
