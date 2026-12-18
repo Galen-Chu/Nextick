@@ -16,6 +16,7 @@
 6. 大盤與籌碼（§5.7 引用清單）：加權指數日 K／32 類股／三大法人／融資融券／
    外資期貨淨 OI／Put-Call 比／漲跌家數 → `market/*.json`（GCS／local；
    `jobs/market_update.py`，全部 best-effort 不影響狀態）。
+   步驟 6 實際先於 5 執行——大盤／籌碼事實（facts）會納入當日摘要。
 
 交易日判斷：以「今日有快照」為準——latest 日期非今日 → `skipped_closed`
 （當日 snapshot 全失敗也會走到這裡，失敗已在 system_runs 留痕，fail-visible）。
@@ -194,7 +195,24 @@ def run_eod(settings: Settings | None = None, twse_fetch=None, tpex_fetch=None,
         if events:
             run["alerts"] = len(events)
 
-    # 題材摘要（FR-12）：以官方收盤重算強弱；Gemini 失敗一律退樣板（不可讓本輪失敗）
+    # 大盤與籌碼（步驟 6，提前於摘要執行——facts 餵給 Gemini／樣板）：best-effort
+    if market_fn is None:
+        from nextick.jobs.market_update import run_market_update
+        market_fn = lambda: run_market_update(settings=settings, log=log)  # noqa: E731
+    market_facts = None
+    try:
+        market = market_fn()
+        run["market"] = {k: market.get(k) for k in
+                         ("taiex_added", "sector_date", "chips_updated",
+                          "leaders_map", "leader_bar_date") if k in market}
+        for e in market.get("errors") or []:
+            run["errors"].append({"step": f"market.{e.get('step')}",
+                                  **{k: e[k] for k in ("status", "error") if k in e}})
+        market_facts = market.get("facts")
+    except Exception as e:
+        run["errors"].append({"step": "market", "error": str(e)})
+
+    # 題材摘要（FR-12）：以官方收盤重算強弱＋市場事實；Gemini 失敗一律退樣板
     themes = theme_strengths(quotes, watchlist)
     if gemini_fn is None and settings.gemini_key:
         gemini_fn = partial(gemini_summary, settings.gemini_key,
@@ -202,13 +220,13 @@ def run_eod(settings: Settings | None = None, twse_fetch=None, tpex_fetch=None,
     report_model = "template"
     try:
         if gemini_fn is not None:
-            summary = gemini_fn(themes, date)
+            summary = gemini_fn(themes, date, market_facts)
             report_model = "gemini"
         else:
-            summary = template_summary(themes, date)
+            summary = template_summary(themes, date, market_facts)
     except Exception as e:
         run["errors"].append({"step": "report", "error": f"gemini 退回樣板：{e}"})
-        summary = template_summary(themes, date)
+        summary = template_summary(themes, date, market_facts)
     # TASK-Schedule 日報連結（FR-11）：best-effort——失敗只記錄，摘要照存
     daily_report = None
     if drive_fn is not None:
@@ -237,20 +255,6 @@ def run_eod(settings: Settings | None = None, twse_fetch=None, tpex_fetch=None,
     if merged:
         repo.save_fundamentals(date, {"date": date, "generated_at": now.isoformat(),
                                       "codes": merged})
-
-    # 大盤與籌碼（步驟 6）：best-effort——整段失敗只記錄，不影響本輪狀態
-    if market_fn is None:
-        from nextick.jobs.market_update import run_market_update
-        market_fn = lambda: run_market_update(settings=settings, log=log)  # noqa: E731
-    try:
-        market = market_fn()
-        run["market"] = {k: market.get(k) for k in
-                         ("taiex_added", "sector_date", "chips_updated") if k in market}
-        for e in market.get("errors") or []:
-            run["errors"].append({"step": f"market.{e.get('step')}",
-                                  **{k: e[k] for k in ("status", "error") if k in e}})
-    except Exception as e:
-        run["errors"].append({"step": "market", "error": str(e)})
 
     status = "partial" if any(not s.get("ok") for s in sources.values()) else "ok"
     return finish(status=status, official=official, bars=written,

@@ -1,0 +1,178 @@
+[
+ {
+  "Date": "1151217",
+  "Code": "1101",
+  "Name": "台泥",
+  "TradeVolume": "14548586",
+  "OpeningPrice": "23.10",
+  "HighestPrice": "23.30",
+  "LowestPrice": "23.00",
+  "ClosingPrice": "23.15",
+  "Change": "0.1500"
+ },
+ {
+  "Date": "1151217",
+  "Code": "1102",
+  "Name": "亞泥",
+  "TradeVolume": "7861260",
+  "OpeningPrice": "32.00",
+  "HighestPrice": "32.20",
+  "LowestPrice": "31.70",
+  "ClosingPrice": "31.75",
+  "Change": "-0.3500"
+ },
+ {
+  "Date": "1151217",
+  "Code": "1104",
+  "Name": "環泥",
+  "TradeVolume": "1008495",
+  "OpeningPrice": "24.40",
+  "HighestPrice": "25.85",
+  "LowestPrice": "24.40",
+  "ClosingPrice": "25.50",
+  "Change": "1.0500"
+ },
+ {
+  "Date": "1151217",
+  "Code": "1504",
+  "Name": "東元",
+  "TradeVolume": "2590771",
+  "OpeningPrice": "56.20",
+  "HighestPrice": "57.50",
+  "LowestPrice": "56.20",
+  "ClosingPrice": "57.40",
+  "Change": "2.2000"
+ },
+ {
+  "Date": "1151217",
+  "Code": "1519",
+  "Name": "華城",
+  "TradeVolume": "2857674",
+  "OpeningPrice": "556.00",
+  "HighestPrice": "584.00",
+  "LowestPrice": "553.00",
+  "ClosingPrice": "584.00",
+  "Change": "53.0000"
+ },
+ {
+  "Date": "1151217",
+  "Code": "1590",
+  "Name": "亞德客-KY",
+  "TradeVolume": "825421",
+  "OpeningPrice": "960.00",
+  "HighestPrice": "987.00",
+  "LowestPrice": "946.00",
+  "ClosingPrice": "968.00",
+  "Change": "32.0000"
+ },
+ {
+  "Date": "1151217",
+  "Code": "2206",
+  "Name": "三陽工業",
+  "TradeVolume": "383212",
+  "OpeningPrice": "61.00",
+  "HighestPrice": "61.40",
+  "LowestPrice": "60.40",
+  "ClosingPrice": "60.50",
+  "Change": "-0.8000"
+ },
+ {
+  "Date": "1151217",
+  "Code": "2207",
+  "Name": "和泰車",
+  "TradeVolume": "498031",
+  "OpeningPrice": "541.00",
+  "HighestPrice": "559.00",
+  "LowestPrice": "541.00",
+  "ClosingPrice": "555.00",
+  "Change": "11.0000"
+ },
+ {
+  "Date": "1151217",
+  "Code": "2258",
+  "Name": "鴻華先進-創",
+  "TradeVolume": "281356",
+  "OpeningPrice": "25.25",
+  "HighestPrice": "26.05",
+  "LowestPrice": "25.25",
+  "ClosingPrice": "25.80",
+  "Change": "-0.0500"
+ },
+ {
+  "Date": "1151217",
+  "Code": "2330",
+  "Name": "台積電",
+  "TradeVolume": "34041689",
+  "OpeningPrice": "2080.00",
+  "HighestPrice": "2105.00",
+  "LowestPrice": "2060.00",
+  "ClosingPrice": "2090.00",
+  "Change": "70.0000"
+ },
+ {
+  "Date": "1151217",
+  "Code": "2347",
+  "Name": "聯強",
+  "TradeVolume": "5470989",
+  "OpeningPrice": "73.90",
+  "HighestPrice": "76.00",
+  "LowestPrice": "73.50",
+  "ClosingPrice": "74.90",
+  "Change": "1.9000"
+ },
+ {
+  "Date": "1151217",
+  "Code": "2454",
+  "Name": "聯發科",
+  "TradeVolume": "10493774",
+  "OpeningPrice": "3600.00",
+  "HighestPrice": "3655.00",
+  "LowestPrice": "3570.00",
+  "ClosingPrice": "3610.00",
+  "Change": "100.0000"
+ },
+ {
+  "Date": "1151217",
+  "Code": "3036",
+  "Name": "文曄",
+  "TradeVolume": "36181191",
+  "OpeningPrice": "178.00",
+  "HighestPrice": "193.00",
+  "LowestPrice": "177.00",
+  "ClosingPrice": "186.00",
+  "Change": "8.5000"
+ },
+ {
+  "Date": "1151217",
+  "Code": "3702",
+  "Name": "大聯大",
+  "TradeVolume": "35660000",
+  "OpeningPrice": "84.40",
+  "HighestPrice": "88.30",
+  "LowestPrice": "84.20",
+  "ClosingPrice": "84.70",
+  "Change": "1.5000"
+ },
+ {
+  "Date": "1151217",
+  "Code": "3711",
+  "Name": "日月光投控",
+  "TradeVolume": "18452168",
+  "OpeningPrice": "516.00",
+  "HighestPrice": "539.00",
+  "LowestPrice": "516.00",
+  "ClosingPrice": "534.00",
+  "Change": "42.0000"
+ },
+ {
+  "Date": "1151217",
+  "Code": "9999",
+  "Name": "X無對應",
+  "TradeVolume": "1000",
+  "OpeningPrice": "10",
+  "HighestPrice": "11",
+  "LowestPrice": "9",
+  "ClosingPrice": "10.5",
+  "Change": "0.5"
+ }
+]

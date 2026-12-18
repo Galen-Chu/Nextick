@@ -76,8 +76,11 @@ check(all(r["mis_coverage"] == 1.0 and r["resolved"] == EXPECTED_CODES for r in 
       f"盤中每次都取得 {EXPECTED_CODES}/{EXPECTED_CODES}")
 
 print("6. 參考實作離線測試")
+# 子程序 stdout 是管線，Windows 地區編碼（如 cp950）編不了 ✗ 等字元 → 固定 UTF-8
+import os
+env = {**os.environ, "PYTHONIOENCODING": "utf-8"}
 res = subprocess.run([sys.executable, "-m", "unittest", "test_probe_gate1"], cwd=KIT / "reference",
-                     capture_output=True, text=True, encoding="utf-8", errors="replace")
+                     capture_output=True, text=True, encoding="utf-8", errors="replace", env=env)
 tail = ((res.stderr or res.stdout) or "").strip().splitlines()[-1:]
 check(res.returncode == 0, f"unittest {' '.join(tail)}")
 

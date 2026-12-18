@@ -238,7 +238,7 @@ class TestPhase3Steps:
     def test_report_with_gemini(self, settings, market_map, traded):
         bars = LocalBars(settings.data_dir / "bars")
         kw = self.base_kw(settings, market_map, traded, bars)
-        run = run_eod(gemini_fn=lambda themes, date: "AI 供應鏈最強。", **kw)
+        run = run_eod(gemini_fn=lambda themes, date, market=None: "AI 供應鏈最強。", **kw)
         assert run["report"] == "gemini" and run["status"] == "ok"
         doc = traded.load_report(TRADING_DATE)
         assert doc["model"] == "gemini" and doc["summary"] == "AI 供應鏈最強。"
@@ -247,7 +247,7 @@ class TestPhase3Steps:
         bars = LocalBars(settings.data_dir / "bars")
         kw = self.base_kw(settings, market_map, traded, bars)
 
-        def broken(themes, date):
+        def broken(themes, date, market=None):
             raise RuntimeError("quota")
         run = run_eod(gemini_fn=broken, **kw)
         assert run["report"] == "template" and run["status"] == "ok"  # 退樣板不失敗
@@ -347,12 +347,14 @@ class TestMarketStep:
     def test_result_recorded(self, settings, market_map, traded):
         bars = LocalBars(settings.data_dir / "bars")
         market = {"taiex_added": 3, "sector_date": TRADING_DATE,
-                  "chips_updated": ["insti"], "errors": []}
+                  "chips_updated": ["insti"], "leaders_map": 32,
+                  "leader_bar_date": TRADING_DATE, "errors": []}
         run = run_eod(market_fn=lambda: market,
                       **self.kw(settings, market_map, traded, bars))
         assert run["status"] == "ok"
         assert run["market"] == {"taiex_added": 3, "sector_date": TRADING_DATE,
-                                 "chips_updated": ["insti"]}
+                                 "chips_updated": ["insti"], "leaders_map": 32,
+                                 "leader_bar_date": TRADING_DATE}
 
     def test_failure_non_fatal(self, settings, market_map, traded):
         bars = LocalBars(settings.data_dir / "bars")
@@ -362,3 +364,31 @@ class TestMarketStep:
         run = run_eod(market_fn=boom, **self.kw(settings, market_map, traded, bars))
         assert run["status"] == "ok"
         assert any(e.get("step") == "market" for e in run["errors"])
+
+    def test_facts_into_template_summary(self, settings, market_map, traded):
+        """步驟 6 先跑 → 市場事實（facts）進到樣板摘要（FR-12 增強）。"""
+        bars = LocalBars(settings.data_dir / "bars")
+        market = {"errors": [], "facts": {
+            "taiex": {"close": 27000.25, "chg_pct": 0.55, "turnover": 4021.0},
+            "chips": {"advance": 3120, "decline": 1504, "foreign_net_lots": -15222,
+                      "trust_net_lots": 1200, "tx_net_oi": -35100, "pc_oi": 0.9832}}}
+        run = run_eod(market_fn=lambda: market,
+                      **self.kw(settings, market_map, traded, bars))
+        assert run["status"] == "ok"
+        summary = traded.load_report(TRADING_DATE)["summary"]
+        assert "加權指數 27,000 點" in summary and "+0.55%" in summary
+        assert "上漲 3,120 家／下跌 1,504 家" in summary
+        assert "外資 -15,222 張" in summary and "投信 +1,200 張" in summary
+        assert "-35,100 口" in summary and "0.98" in summary
+
+    def test_facts_passed_to_gemini(self, settings, market_map, traded):
+        bars = LocalBars(settings.data_dir / "bars")
+        facts = {"taiex": {"close": 27000.25, "chg_pct": 0.55}, "chips": None}
+        seen = {}
+
+        def fake(themes, date, market=None):
+            seen["market"] = market
+            return "摘要。"
+        run = run_eod(gemini_fn=fake, market_fn=lambda: {"errors": [], "facts": facts},
+                      **self.kw(settings, market_map, traded, bars))
+        assert run["report"] == "gemini" and seen["market"] == facts

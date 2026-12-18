@@ -20,7 +20,7 @@ from nextick.domain.alerts import EOD_KINDS, KIND_LABELS, SNAPSHOT_KINDS
 from nextick.domain.evaluation import evaluate_predictions
 from nextick.domain.indicators import indicator_series
 from nextick.vendor.task_schedule.backtest import backtest_summary
-from nextick.domain.market import chips_panel, sectors_panel, taiex_panel
+from nextick.domain.market import chips_panel, sectors_panel, taiex_panel, taiex_series
 from nextick.settings import Settings, build_bars, build_market_store, build_repo
 from nextick.util import TPE, date_str, now_tpe
 
@@ -100,6 +100,18 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.names_cache = SecuritiesNameCache(app.state.repo)
     app.state.bars_cache = BarsHistoryCache(app.state.bars)
     auth = build_auth(settings)
+
+    @app.middleware("http")
+    async def security_headers(request, call_next):
+        """基本安全標頭（§5.6）：不做完整 CSP script-src——Google 登入（GSI）與
+        Vite 產物需要 inline／跨源腳本，保守組合避免弄壞登入與圖表。"""
+        resp = await call_next(request)
+        resp.headers["X-Content-Type-Options"] = "nosniff"
+        resp.headers["X-Frame-Options"] = "DENY"
+        resp.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
+        resp.headers["Content-Security-Policy"] = (
+            "frame-ancestors 'none'; base-uri 'self'; object-src 'none'")
+        return resp
 
     @app.get("/api/health")
     async def health():
@@ -308,14 +320,20 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         return {"empty": True, "reason": "尚無摘要（等待 eod_job）"}
 
     @app.get("/api/market", dependencies=[Depends(auth)])
-    async def market():
-        """大盤面板（eod 步驟 6 更新；最近盤後）：加權指數指標／32 類股／籌碼。
-        無資料時各區塊為 null——前端如實顯示等待 eod。"""
+    async def market(series: int = 0):
+        """大盤面板（eod 步驟 6 更新；最近盤後）：加權指數指標／32 類股（含龍頭
+        KD 時機）／籌碼；series=1 附指數 K 線序列（§5.6 大盤頁：OHLC＋成交值＋
+        MA20／MA60，尾端 180 根）。無資料時各區塊為 null——前端如實顯示等待 eod。"""
         store = app.state.market_store
         taiex = store.load("taiex")
-        return {"taiex": taiex_panel(taiex),
-                "sectors": sectors_panel(store.load("sectors"), taiex),
-                "chips": chips_panel(store.load("chips"))}
+        out = {"taiex": taiex_panel(taiex),
+               "sectors": sectors_panel(store.load("sectors"), taiex,
+                                        leaders=(store.load("leaders") or {}).get("map"),
+                                        leader_bars=store.load("leader_bars")),
+               "chips": chips_panel(store.load("chips"))}
+        if series:
+            out["series"] = taiex_series(taiex)
+        return out
 
     dist = ROOT / "frontend" / "dist"
     if dist.is_dir():

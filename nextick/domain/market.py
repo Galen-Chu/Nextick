@@ -1,4 +1,4 @@
-"""大盤面板計算（純函式）：market 儲存三份文件 → /api/market 的呈現資料。
+"""大盤面板計算（純函式）：market 儲存的文件 → /api/market 的呈現資料。
 
 - 加權指數日 K（taiex store）直接餵 `daily_indicators`（與個股同一套六票趨勢／
   MA／MACD／RSI／量比——常數一致，可比較）；成交值（億）當 volume。
@@ -6,13 +6,26 @@
   歷史不足（<2／<6／<21 日）如實回 None（不捏造）。
 - 籌碼：chips store 最新一個交易日（各子項自帶資料日期）；外資／投信以「張」呈現
   （來源股數 ÷1000）。
+- 類股龍頭（§5.7）：leaders store 月更地圖（各類股市值最大者）＋leader_bars store
+  每日 HLC → 每列附龍頭的 KD 時機（vendor `leader_timing`；≥20 日才算，不足 None）。
 """
 from __future__ import annotations
 
-from nextick.domain.indicators import daily_indicators
+from nextick.domain.indicators import daily_indicators, indicator_series
+from nextick.vendor.task_schedule.backtest import leader_timing
 from nextick.vendor.task_schedule.twse_history import SECTOR_CODES, SECTOR_GROUPS
 
 GROUP_OF = {s: g for g, ss in SECTOR_GROUPS for s in ss}
+
+
+def _close(day: dict, sec: str):
+    v = day.get(sec) or []
+    return v[0] if v else None
+
+
+def _turnover(day: dict, sec: str):
+    v = day.get(sec) or []
+    return v[1] if len(v) > 1 else None
 
 
 def _ret(closes: list[float], n: int):
@@ -43,8 +56,47 @@ def taiex_panel(taiex: dict) -> dict | None:
     return out
 
 
-def sectors_panel(sectors: dict, taiex: dict) -> list[dict]:
-    """32 類股列（依當日漲跌排序）：chg1／ret5／rs20／成交值佔比。無任何日期回 []。"""
+def taiex_series(taiex: dict, limit: int = 180) -> dict | None:
+    """{ISO: [o,h,l,c,turn]} → K 線序列（尾端 limit 根）：dates／ohlc／turnover／
+    ma20／ma60（與個股頁同一套 MA 定義，§5.6 大盤頁）。空 store 回 None。"""
+    if not taiex:
+        return None
+    bars = sorted(taiex.items())[-limit:]
+    rows = [{"date": d.replace("-", ""), "open": v[0], "high": v[1], "low": v[2],
+             "close": v[3], "volume": v[4]} for d, v in bars]
+    s = indicator_series(rows, keys=("ma20", "ma60"))
+    return {"dates": s["dates"], "close": s["close"],
+            "ma20": s.get("ma20"), "ma60": s.get("ma60"),
+            "ohlc": [[b["open"], b["high"], b["low"], b["close"]] for b in rows],
+            "turnover": [b["volume"] for b in rows]}
+
+
+def leader_hlc_from_stock_day_all(quotes: list[dict]) -> tuple[str | None, dict[str, list]]:
+    """STOCK_DAY_ALL（OpenAPI 原始列）→（實際資料日 ISO, {code: [high, low, close]}）。
+
+    日期取自 row 的 Date（民國 YYYYMMDD——來源以實際交易日出版，非執行日）；
+    缺價的列（如 '-'）如實略過。"""
+    out: dict[str, list] = {}
+    date = None
+    for q in quotes or []:
+        try:
+            hlc = [float(q[k]) for k in ("HighestPrice", "LowestPrice", "ClosingPrice")]
+        except (KeyError, TypeError, ValueError):
+            continue
+        code = str(q.get("Code", "")).strip()
+        if not code:
+            continue
+        out[code] = hlc
+        d = str(q.get("Date", "")).strip()
+        if len(d) == 7 and d.isdigit():
+            date = f"{int(d[:3]) + 1911}-{d[3:5]}-{d[5:7]}"
+    return date, out
+
+
+def sectors_panel(sectors: dict, taiex: dict, leaders: dict | None = None,
+                  leader_bars: dict | None = None) -> list[dict]:
+    """32 類股列（依當日漲跌排序）：chg1／ret5／rs20／成交值佔比／龍頭 KD 時機。
+    無任何日期回 []；leaders（月更地圖）缺的類股不附 leader 欄。"""
     days = (sectors or {}).get("days") or {}
     dates = sorted(days)
     if not dates:
@@ -55,22 +107,25 @@ def sectors_panel(sectors: dict, taiex: dict) -> list[dict]:
     total_turn = 0.0
     if dates:
         for s in SECTOR_CODES:
-            t = (days[dates[-1]].get(s) or [None, None])[1]
+            t = _turnover(days[dates[-1]], s)
             if t:
                 total_turn += t
     out = []
     for sec in SECTOR_CODES:
-        closes = [(days[d].get(sec) or [None])[0] for d in dates]
+        closes = [_close(days[d], sec) for d in dates]
         valid = [c for c in closes if c is not None]
         row = {"name": sec, "group": GROUP_OF.get(sec, ""),
                "chg1": _ret(valid, 1), "ret5": _ret(valid, 5), "ret20": _ret(valid, 20),
-               "turnover": ((days[dates[-1]].get(sec) or [None, None])[1]
-                            if dates else None),
+               "turnover": (_turnover(days[dates[-1]], sec) if dates else None),
                "sessions": len(valid)}
         r20 = row["ret20"]
         row["rs20"] = round(r20 - mkt_ret20, 2) if r20 is not None and mkt_ret20 is not None else None
         if row["turnover"] and total_turn:
             row["turnover_share"] = round(row["turnover"] / total_turn * 100, 1)
+        lead = (leaders or {}).get(sec)
+        if lead:
+            row["leader"] = {**lead,
+                             "timing": leader_timing((leader_bars or {}).get(sec), dates[-1])}
         out.append(row)
     return sorted(out, key=lambda r: (r["chg1"] is None, -(r["chg1"] or 0)))
 

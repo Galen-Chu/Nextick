@@ -5,6 +5,10 @@
   每日只需當月＋缺漏的前月，2–4 個請求）。
 - 32 類股當日收盤＋成交值：MI_INDEX type=IND＋BFIAMU → market/sectors（當日一筆；
   週末跳過；非交易日記入 no_trade 每次只查一次）。
+- 類股龍頭：STOCK_DAY_ALL（全市場當日收盤，每日 1 個 GET）→ 龍頭 HLC 追加到
+  market/leader_bars（日期取自 row 的 Date——實際交易日；冪等覆蓋、只留最近
+  130 日）；地圖 market/leaders 月更（t187ap03_L × STOCK_DAY_ALL 以市值取各類股
+  最大者，≥30 類才採用——來源不完整就不覆蓋也不採用，不 fallback 內建名單）。
 - 籌碼：T86 三大法人（假日回「查無資料」→ 最多回看 5 天）、MI_MARGN 融資融券、
   TAIFEX 外資 TX 淨未平倉（API 靜默回退交易日——日期取自 row）、TAIFEX Put/Call 比
   （API 忽略日期範圍→取 ≤ 今日最新列）、MI_INDEX type=ALL 漲跌家數（4–5MB，回看 2 天）
@@ -20,6 +24,7 @@ import sys
 import time
 
 from nextick.adapters.base import HttpError, http_get_json
+from nextick.domain.market import chips_panel, leader_hlc_from_stock_day_all, taiex_panel
 from nextick.settings import Settings, build_market_store
 from nextick.util import now_tpe
 from nextick.vendor.task_schedule import chips as V
@@ -45,6 +50,7 @@ def run_market_update(settings: Settings | None = None, fetch=None, store=None,
     store = store or build_market_store(settings)
     now = now or now_tpe()
     today = now.date()
+    taiex: dict = {}
     out = {"errors": [], "taiex_added": 0, "sector_date": None, "chips_updated": []}
 
     def get(url, pause=True):
@@ -95,6 +101,37 @@ def run_market_update(settings: Settings | None = None, fetch=None, store=None,
             store.save("sectors", sectors)
     except HttpError as e:
         out["errors"].append({"step": "sectors", "status": e.status, "error": str(e)})
+
+    # --- 類股龍頭（每日 HLC 追加；地圖月更）——週末無新資料，跳過 ---
+    if today.weekday() < 5:
+        try:
+            quotes = get(f"{OPENAPI}/exchangeReport/STOCK_DAY_ALL")
+            leaders = store.load("leaders")
+            if leaders.get("month") != f"{today:%Y-%m}":
+                companies = get(f"{OPENAPI}/opendata/t187ap03_L")
+                m = H.leaders_from_openapi(companies, quotes)
+                if len(m) >= len(H.SECTOR_CODES) - 2:
+                    leaders = {"month": f"{today:%Y-%m}", "as_of": today.isoformat(),
+                               "map": m}
+                    store.save("leaders", leaders)
+                    out["leaders_map"] = len(m)
+                else:
+                    out["errors"].append({"step": "leaders", "error":
+                                          f"地圖不完整（{len(m)}/{len(H.SECTOR_CODES)} 類），不採用"})
+            if leaders.get("map"):
+                day_iso, hlc = leader_hlc_from_stock_day_all(quotes)
+                if day_iso:
+                    bars_doc = store.load("leader_bars")
+                    for sec, lead in leaders["map"].items():
+                        h = hlc.get(lead["code"])
+                        if h:
+                            bars_doc.setdefault(sec, {})[day_iso] = h
+                    for sec, days in bars_doc.items():        # 修剪：只留最近 130 日
+                        bars_doc[sec] = dict(sorted(days.items())[-130:])
+                    store.save("leader_bars", bars_doc)
+                    out["leader_bar_date"] = day_iso
+        except HttpError as e:
+            out["errors"].append({"step": "leaders", "status": e.status, "error": str(e)})
 
     # --- 籌碼（各子項自帶實際資料日期；keyed by 執行日）---
     chips_doc = store.load("chips")
@@ -158,6 +195,9 @@ def run_market_update(settings: Settings | None = None, fetch=None, store=None,
     step("breadth", fetch_breadth)
     if day_doc:
         store.save("chips", chips_doc)
+
+    # eod 摘要用的市場事實（更新後的記憶體狀態；無資料的區塊如實為 None）
+    out["facts"] = {"taiex": taiex_panel(taiex), "chips": chips_panel(chips_doc)}
     return out
 
 

@@ -7,10 +7,12 @@ from fastapi.testclient import TestClient
 
 from nextick.adapters.base import HttpError
 from nextick.api.app import create_app
-from nextick.domain.market import chips_panel, sectors_panel, taiex_panel
+from nextick.domain.market import (chips_panel, leader_hlc_from_stock_day_all,
+                                   sectors_panel, taiex_panel, taiex_series)
 from nextick.jobs.market_update import run_market_update
 from nextick.storage.market import LocalMarketStore
 from nextick.util import TPE
+from nextick.vendor.task_schedule.twse_history import SECTOR_CODES
 
 NOW = dt.datetime(2026, 12, 18, 15, 0, 0, tzinfo=TPE)      # 週五
 FIX = Path(__file__).parent / "fixtures"
@@ -90,9 +92,74 @@ class TestPanels:
         assert out["tx_net_oi"] == -101935 and out["pcr_date"] == "2026-12-16"
         assert chips_panel({}) is None
 
+    def test_taiex_series(self):
+        taiex = {}
+        d0 = dt.date(2026, 6, 1)
+        for i in range(30):
+            px = 20000.0 + i * 10
+            taiex[(d0 + dt.timedelta(days=i)).isoformat()] = [
+                px - 5, px + 8, px - 8, px, 4000.0 + i]
+        out = taiex_series(taiex)
+        assert out["dates"][0] == "20260601" and len(out["dates"]) == 30
+        assert out["ohlc"][3] == [20025.0, 20038.0, 20022.0, 20030.0]   # px=20030
+        assert out["turnover"][3] == 4003.0
+        assert out["ma20"][19] is not None and out["ma20"][18] is None  # 20 日起有值
+        assert out["ma60"][-1] is None                          # <60 日如實 None
+        assert taiex_series({}) is None
+        assert len(taiex_series(taiex, limit=10)["dates"]) == 10
 
-def default_mapping():
-    return {
+    def test_leader_hlc_from_stock_day_all(self):
+        rows = load("mkt_stockdayall.json")
+        rows = rows + [{"Date": "1151217", "Code": "8888", "HighestPrice": "-",
+                        "LowestPrice": "-", "ClosingPrice": "-"}]
+        date, hlc = leader_hlc_from_stock_day_all(rows)
+        assert date == "2026-12-17"                    # 民國 1151217 → ISO
+        assert hlc["1101"] == [float(rows[0]["HighestPrice"]),
+                               float(rows[0]["LowestPrice"]),
+                               float(rows[0]["ClosingPrice"])]
+        assert "8888" not in hlc                       # 缺價列如實略過
+
+    def test_sectors_panel_leader(self):
+        days = {}
+        for i in range(25):
+            d = (dt.date(2026, 11, 13) + dt.timedelta(days=i)).isoformat()
+            days[d] = {"半導體": [100.0 + i]}
+        leaders = {"半導體": {"code": "2330", "name": "台積電", "cap": 541986}}
+        bars = {"半導體": {d: [105.0 + i * 1.2, 95.0 + i * 1.2, 100.0 + i]
+                           for i, d in enumerate(sorted(days))}}
+        rows = sectors_panel({"days": days}, {}, leaders=leaders, leader_bars=bars)
+        lead = next(r for r in rows if r["name"] == "半導體")["leader"]
+        assert lead["code"] == "2330" and lead["cap"] == 541986
+        t = lead["timing"]
+        assert t is not None and t["date"] == "2026-12-07"
+        assert 0 <= t["k"] <= 100 and 0 <= t["d"] <= 100
+        assert t["zone"] in ("low", "mid", "high")
+        # 歷史不足（<20 日）→ timing None（不捏造）；水泥不在地圖 → 無 leader 欄
+        short = sectors_panel({"days": {"2026-12-17": {"半導體": [100.0]}}}, {},
+                              leaders=leaders, leader_bars={"半導體": {}})
+        assert next(r for r in short if r["name"] == "半導體")["leader"]["timing"] is None
+        assert "leader" not in next(r for r in
+                                    sectors_panel({"days": days}, {}) if r["name"] == "水泥")
+
+
+def synthetic_leaders_payloads():
+    """覆蓋全部 32 類股的合成 t187ap03_L／STOCK_DAY_ALL（編排測試用；
+    解析器本身由 test_vendor_market 以實擷 fixtures 釘住）。"""
+    companies, quotes = [], []
+    for i, (name, code) in enumerate(SECTOR_CODES.items()):
+        c = f"9{i:04d}"
+        companies.append({"公司代號": c, "公司簡稱": f"測股{name}", "產業別": code,
+                          "已發行普通股數或TDR原股發行股數": str(1_000_000_000 + i)})
+        quotes.append({"Date": "1151218", "Code": c, "Name": f"測股{name}",
+                       "TradeVolume": "1000", "OpeningPrice": "99.0",
+                       "HighestPrice": "110.0", "LowestPrice": "90.0",
+                       "ClosingPrice": "100.0", "Change": "1.0",
+                       "Transaction": "10"})
+    return companies, quotes
+
+
+def default_mapping(with_leaders=True):
+    mapping = {
         "MI_5MINS_HIST": load("mkt_mi5mins.json"),
         "FMTQIK": load("mkt_fmtqik.json"),
         "type=IND": load("mkt_mi_ind.json"),
@@ -104,6 +171,11 @@ def default_mapping():
         "PutCallRatio": load("mkt_taifex_pc.json"),
         "date=20261218&type=ALL": load("mkt_breadth.json"),
     }
+    if with_leaders:
+        companies, quotes = synthetic_leaders_payloads()
+        mapping["STOCK_DAY_ALL"] = quotes
+        mapping["t187ap03_L"] = companies
+    return mapping
 
 
 class TestMarketUpdate:
@@ -118,11 +190,18 @@ class TestMarketUpdate:
         assert out["sector_date"] == "2026-12-18"
         assert sorted(out["chips_updated"]) == ["breadth", "futures", "insti",
                                                 "margin", "pcr"]
+        assert out["leaders_map"] == 32                    # 合成地圖全類股採用
+        assert out["leader_bar_date"] == "2026-12-18"
+        bars = store.load("leader_bars")
+        assert bars["水泥"]["2026-12-18"] == [110.0, 90.0, 100.0]
+        assert bars["半導體"]["2026-12-18"] == [110.0, 90.0, 100.0]
         taiex = store.load("taiex")
         assert taiex["2026-12-17"][3] == 38267.23
         day = store.load("chips")["20261218"]
         assert day["insti"]["date"] == "2026-12-17"        # T86 回看找到前一交易日
         assert day["breadth"]["advance"] == 841
+        assert out["facts"]["taiex"]["sessions"] == 13     # facts＝更新後狀態
+        assert out["facts"]["chips"]["advance"] == 841
         assert sleeps                                            # 請求間有禮貌間隔
 
     def test_taiex_failure_non_fatal(self, settings):
@@ -134,8 +213,9 @@ class TestMarketUpdate:
         assert any(e["step"] == "taiex" for e in out["errors"])
         assert store.load("taiex") == {}
         assert out["sector_date"] == "2026-12-18"          # 其餘照常
+        assert out["facts"]["taiex"] is None               # 失敗區塊如實 None
 
-    def test_weekend_skips_sector_fetch(self, settings):
+    def test_weekend_skips_sector_and_leader_fetch(self, settings):
         store = LocalMarketStore(settings.data_dir / "market")
         store.save("sectors", {"days": {"2026-12-17": {"半導體": [1305.1, 2646.22]}},
                                "no_trade": []})
@@ -145,10 +225,48 @@ class TestMarketUpdate:
                                 sleeper=lambda _s: None, now=sat, log=lambda *_: None)
         assert out["sector_date"] == "2026-12-17"          # 沿用最近日
         assert not any("type=IND" in u for u in f.calls)   # 週末不打類股端點
+        assert not any("STOCK_DAY_ALL" in u for u in f.calls)  # 也不打龍頭端點
+
+    def test_leaders_map_monthly_refresh(self, settings):
+        """地圖當月已建 → 不重抓 t187ap03_L，只追加每日 HLC。"""
+        store = LocalMarketStore(settings.data_dir / "market")
+        store.save("leaders", {"month": "2026-12", "as_of": "2026-12-17",
+                               "map": {"水泥": {"code": "90000", "name": "測股水泥",
+                                                 "cap": 1000}}})
+        store.save("leader_bars", {"水泥": {"2026-12-17": [109.0, 91.0, 99.0]}})
+        f = fake_fetch(default_mapping())
+        out = run_market_update(settings=settings, fetch=f, store=store,
+                                sleeper=lambda _s: None, now=NOW, log=lambda *_: None)
+        assert not any("t187ap03_L" in u for u in f.calls)
+        assert "leaders_map" not in out                     # 未重建
+        assert store.load("leader_bars")["水泥"]["2026-12-18"] == [110.0, 90.0, 100.0]
+
+    def test_leaders_map_incomplete_not_adopted(self, settings):
+        """來源不完整（<30 類）→ 記錯誤、不存地圖、不寫 bars（不 fallback）。"""
+        store = LocalMarketStore(settings.data_dir / "market")
+        companies, quotes = synthetic_leaders_payloads()
+        mapping = default_mapping()
+        mapping["t187ap03_L"] = companies[:10]              # 只剩 10 類
+        out = run_market_update(settings=settings, fetch=fake_fetch(mapping),
+                                store=store, sleeper=lambda _s: None, now=NOW,
+                                log=lambda *_: None)
+        assert any(e["step"] == "leaders" for e in out["errors"])
+        assert store.load("leaders") == {}
+        assert store.load("leader_bars") == {}
+
+    def test_leaders_failure_non_fatal(self, settings):
+        store = LocalMarketStore(settings.data_dir / "market")
+        out = run_market_update(settings=settings,
+                                fetch=fake_fetch(default_mapping(),
+                                                 fail_substr="STOCK_DAY_ALL"),
+                                store=store, sleeper=lambda _s: None, now=NOW,
+                                log=lambda *_: None)
+        assert any(e["step"] == "leaders" for e in out["errors"])
+        assert out["sector_date"] == "2026-12-18"          # 其餘照常
 
 
 class TestMarketApi:
-    def test_endpoint_with_seeded_store(self, settings):
+    def seed(self, settings):
         store = LocalMarketStore(settings.data_dir / "market")
         store.save("taiex", {"2026-12-16": [38000.0, 38100.0, 37900.0, 38000.0, 5000.0],
                              "2026-12-17": [38000.0, 38200.0, 37950.0, 38100.0, 5200.0]})
@@ -157,6 +275,10 @@ class TestMarketApi:
                                "no_trade": []})
         store.save("chips", {"20261217": {"breadth": {"date": "2026-12-17",
                                                       "advance": 841, "decline": 189}}})
+        return store
+
+    def test_endpoint_with_seeded_store(self, settings):
+        self.seed(settings)
         app = create_app(settings)
         with TestClient(app) as c:
             r = c.get("/api/market")
@@ -165,6 +287,37 @@ class TestMarketApi:
         assert doc["sectors"][0]["name"] == "半導體"
         assert doc["sectors"][0]["chg1"] == 1.0
         assert doc["chips"]["advance"] == 841
+        assert "series" not in doc and "leader" not in doc["sectors"][0]
+
+    def test_endpoint_series_and_leaders(self, settings):
+        store = self.seed(settings)
+        store.save("leaders", {"month": "2026-12", "as_of": "2026-12-17",
+                               "map": {"半導體": {"code": "2330", "name": "台積電",
+                                                 "cap": 541986}}})
+        store.save("leader_bars", {"半導體": {
+            "2026-12-16": [105.0, 95.0, 100.0], "2026-12-17": [106.0, 96.0, 101.0]}})
+        app = create_app(settings)
+        with TestClient(app) as c:
+            doc = c.get("/api/market?series=1").json()
+        semi = next(s for s in doc["sectors"] if s["name"] == "半導體")
+        assert semi["leader"]["name"] == "台積電"
+        assert semi["leader"]["timing"] is None          # HLC 僅 2 日（<20）→ None
+        s = doc["series"]
+        assert s["dates"] == ["20261216", "20261217"]
+        assert s["ohlc"] == [[38000.0, 38100.0, 37900.0, 38000.0],
+                             [38000.0, 38200.0, 37950.0, 38100.0]]
+        assert s["turnover"] == [5000.0, 5200.0]
+        assert s["ma20"][-1] is None                     # 樣本不足如實 None
+
+    def test_security_headers(self, settings):
+        app = create_app(settings)
+        with TestClient(app) as c:
+            r = c.get("/api/health")
+        assert r.headers["x-content-type-options"] == "nosniff"
+        assert r.headers["x-frame-options"] == "DENY"
+        assert r.headers["referrer-policy"] == "strict-origin-when-cross-origin"
+        assert r.headers["content-security-policy"] == (
+            "frame-ancestors 'none'; base-uri 'self'; object-src 'none'")
 
     def test_endpoint_empty(self, settings):
         app = create_app(settings)

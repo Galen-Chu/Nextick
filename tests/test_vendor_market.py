@@ -61,3 +61,26 @@ class TestChipsParsers:
     def test_breadth_pinned(self):
         assert V.breadth_from_mi_index(load("mkt_breadth.json")) == {
             "advance": 841, "decline": 189}
+
+
+# ---- leaders_from_openapi（來源 twse_history.py，§5.7）----
+# fixtures：2026-12-17 實擷修剪（tests/fixtures/mkt_t187.json / mkt_stockdayall.json）——
+# 5 類股各前 3 大市值＋1 無報價公司；期望值以當日實價換算市值後釘住。
+
+
+def test_leaders_from_openapi_pinned():
+    got = H.leaders_from_openapi(load("mkt_t187.json"), load("mkt_stockdayall.json"))
+    assert got == {
+        "水泥": {"code": "1101", "name": "台泥", "cap": 1742},
+        "電機機械": {"code": "1519", "name": "華城", "cap": 2029},
+        "汽車": {"code": "2207", "name": "和泰車", "cap": 3092},
+        "半導體": {"code": "2330", "name": "台積電", "cap": 541986},
+        "電子通路": {"code": "3036", "name": "文曄", "cap": 2505},
+    }
+
+
+def test_leaders_from_openapi_edges():
+    assert H.leaders_from_openapi([], []) == {}
+    # 報價缺該公司 → 不出現（不以其他來源補，不捏造）
+    got = H.leaders_from_openapi(load("mkt_t187.json"), [])
+    assert got == {}

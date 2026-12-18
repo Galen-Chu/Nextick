@@ -5,9 +5,9 @@ commit fd3d233 的 core/data/twse_history.py（2026-12-18 複製）。來源授�
 
 複製內容：SECTOR_CODES／SECTOR_GROUPS（32 產業類股常數）、_num／_roc_to_iso／
 _sector_name 解析輔助、parse_sector_closes／parse_sector_turnover／parse_taiex_month
-三個純解析器與 _month_starts——演算法與常數不改，僅刪去 NexTick 用不到的部分
-（檔案儲存 I/O、龍頭股 FALLBACK_LEADERS、update_* 抓取迴圈——NexTick 以自身的
-market_update Job 與禮儀規範重新組裝，見 nextick/jobs/market_update.py）。
+三個純解析器、_month_starts、leaders_from_openapi（類股龍頭＝市值最大）——演算法與
+常數不改，僅刪去 NexTick 用不到的部分（檔案儲存 I/O、FALLBACK_LEADERS 內建名單
+——NexTick 缺地圖時如實待補、不 fallback；update_* 抓取迴圈由 market_update 重組）。
 
 之後若刻意改寫，更新 tests/test_vendor_market.py 並記入 Spec §13。
 """
@@ -121,3 +121,25 @@ def parse_taiex_month(ohlc_payload, turnover_payload):
             if d and None not in vals:
                 out[d] = vals + [turnover.get(d)]
     return out
+
+
+def leaders_from_openapi(companies, quotes):
+    """t187ap03_L + STOCK_DAY_ALL → {sector: {code, name, cap(億)}} by market cap."""
+    px = {}
+    for q in quotes or []:
+        c = _num(q.get("ClosingPrice"))
+        if c:
+            px[str(q.get("Code", "")).strip()] = c
+    code_to_sector = {v: k for k, v in SECTOR_CODES.items()}
+    best = {}
+    for co in companies or []:
+        sec = code_to_sector.get(str(co.get("產業別", "")).strip())
+        code = str(co.get("公司代號", "")).strip()
+        shares = _num(co.get("已發行普通股數或TDR原股發行股數"))
+        if not sec or not shares or code not in px:
+            continue
+        cap = shares * px[code] / 1e8
+        if sec not in best or cap > best[sec]["cap"]:
+            best[sec] = {"code": code, "name": str(co.get("公司簡稱", "")).strip(),
+                         "cap": round(cap)}
+    return best
