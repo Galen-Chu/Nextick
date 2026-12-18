@@ -8,7 +8,8 @@
 ## 狀態
 
 階段 1（MVP）已上線 GCP；階段 2（盤後 eod_job、日線指標＋RSI、基準模型預測、警示系統、個股頁）
-開發完成、離線測試全過，實機驗收延後集中補（清單見 `docs/PLAN.md`）。
+與階段 3（模型評估面板、題材摘要、基本面估值、指標切換）開發完成、離線測試全過，
+實機驗收延後集中補（清單見 `docs/PLAN.md`）。
 
 ## 文件
 
@@ -40,7 +41,8 @@ npm install && npm run build      # 建置前端；npm run dev 可代理 /api �
 ```
 
 環境變數：`NEXTICK_STORAGE`（local/firestore）、`NEXTICK_AUTH_MODE`（none/google）、
-`NEXTICK_ALLOWED_EMAILS`、`NEXTICK_GCP_PROJECT`、`NEXTICK_DATA_DIR`（預設 `data/`）。
+`NEXTICK_ALLOWED_EMAILS`、`NEXTICK_GCP_PROJECT`、`NEXTICK_DATA_DIR`（預設 `data/`）、
+`NEXTICK_GEMINI_KEY`／`NEXTICK_GEMINI_MODEL`（選配：題材摘要用，見下方「Gemini 題材摘要」）。
 
 ## 部署（Cloud Shell）
 
@@ -94,6 +96,24 @@ gcloud config set project $PROJECT
    ```bash
    gcloud firestore fields ttls update expireAt --collection-group=slots --project $PROJECT
    ```
+
+### Gemini 題材摘要（選配）
+
+eod_job 每日以官方收盤重算題材強弱後產生一段摘要：有 Gemini API key 時呼叫 Gemini 生成，
+沒有 key（或呼叫失敗）時退回**確定性樣板**（最強/最弱前 3 題材），功能不中斷。
+key 只走環境變數、不進版控（`AIza…` 開頭，從 [Google AI Studio](https://aistudio.google.com/apikey) 取得；
+免費額度足夠每日一次的用量）。摘要由 **eod Job** 產生，部署 Job 後設定：
+
+```bash
+gcloud run jobs update nextick-eod --region $REGION \
+  --update-env-vars NEXTICK_GEMINI_KEY=<KEY>
+# 可選：換模型（預設 gemini-2.5-flash）
+gcloud run jobs update nextick-eod --region $REGION \
+  --update-env-vars NEXTICK_GEMINI_MODEL=gemini-2.5-flash
+```
+
+> `deploy_jobs.sh` 以 `--set-env-vars` 整組設定——之後重跑部署腳本會清掉手動設的 key，
+> 需再執行上面指令補回（或把 key 加進腳本的 `COMMON_ENV`）。
 
 ### 部署後確認
 

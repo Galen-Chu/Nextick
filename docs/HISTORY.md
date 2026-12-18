@@ -163,3 +163,47 @@
 - 熱力圖 tooltip 補題材成交量合計（FR-05 完整版）；觀察清單點列進個股頁。
 - **未做（如實）**：FR-06「參數可調」只到固定讀數（未做切換 UI，待驗收回饋）；
   瀏覽器通知的 60 秒送達屬實機驗收項目（延後清單第 6 項）。
+
+## 2026-12-18（續六）　階段 2 邊角＋階段 3：模型評估、題材摘要、基本面（branch `phase3/model`）
+
+使用者指示：「先補階段 2 邊角並接續開發階段 3，一起測試驗收」。173 測試全過、verify_kit 全綠、前端 build 成功。
+
+### 邊角：FR-06 指標顯示切換
+
+- `nextick/domain/indicators.py` 新增 `indicator_series()`（MA5/20/60/120/240、MACD 三線、RSI14、KD 全序列）；
+  `/api/securities/{code}/indicators?series=1` 附 `indicator_series`。
+- 個股頁：日 K 疊 MA 線（ma5/ma20/ma60 開關，各配色）、RSI 子圖（30/70 參考線）與 KD 子圖（K/D 兩線）開關。
+  30 分圖不動（MIS 無對應資料）。「參數可調」仍限於顯示切換——調整指標參數（如 RSI 週期）需改程式，屬預期。
+
+### FR-09/10 預測查詢與評估面板
+
+- `nextick/domain/evaluation.py`：`evaluate_predictions()`——每筆預測＝D 盤後預測 D+1 方向，實際＝下一個
+  **官方收盤**方向（漲/跌/平為獨立三類別）；統計整體與近 20/60 筆命中率、雙基準（重複昨天方向／永遠猜漲）、
+  各代號明細。關卡 3 門檻（Spec §6 已記）：樣本 ≥20 且命中率 ≥兩基準最大值＋5pp 才算 above_baseline。
+- API：`/api/predictions/latest`（回推 10 個交易日）、`/api/evaluation?days=90`；bars 10 分鐘 in-memory 快取
+  （評估一次讀全代號 365 筆，避免多人輪詢放大 Firestore/GCS 讀取）。
+- 前端「模型」頁：評估卡片（命中率＋基準對照＋verdict badge）、各代號命中率表、最近一輪預測概況、
+  空狀態如實說明（預測史自 eod 上線日累積；<65 交易日 direction=null）。
+
+### FR-12 題材摘要
+
+- `nextick/domain/report.py`：`template_summary()`（確定性樣板：最強/最弱前 3）與 `gemini_summary()`
+  （REST `generateContent`，模型預設 `gemini-2.5-flash` 可用 env 覆寫；回應無文字拋 ValueError）。
+- eod_job 新增步驟 5：官方價重算 `theme_strengths` → 有 key 走 Gemini，**任何 Exception 退樣板**
+  （errors 記 `{"step":"report"}`，不讓 eod 失敗）→ `reports/{date}`。`adapters/base.py` 新增 `http_post_json`。
+- key 只走 `NEXTICK_GEMINI_KEY` 環境變數（服務端；不進前端、不進版控）。README 補設定說明
+  （`gcloud run jobs update nextick-eod`；`deploy_jobs.sh` 用 `--set-env-vars`，重跑會清掉需補回）。
+
+### FR-13 基本面（部分完成）
+
+- `twse_openapi.py` 新增 `BWIBBU_ALL`（上市估值）：殖利率/PER/PBR/EPS——欄位名以 `VALUATION_FIELDS`
+  輪詢處理，**實際欄位名待實機首跑確認**（與 TPEX `PRICE_CANDIDATES` 同模式）。eod best-effort
+  寫 `fundamentals/{date}`（HttpError 只記 errors 不影響 status）。
+- API `/api/securities/{code}/fundamentals`＋個股頁基本面 chips（缺值顯示「待補」與原因）。
+- **未做（如實）**：上櫃估值（TPEX 對應端點待查）、月營收（BWIBBU 無此欄，需另接 OpenAPI）。
+
+### 未完成與待決
+
+- **FR-11（日報連結）blocked**：TASK-Schedule 日報輸出位置與存取方式未知——Spec §11 新增第 6 項待決，
+  需使用者提供後實作。
+- 實機驗收項目併入 PLAN 延後清單第 6 項（BWIBBU 欄位名、Gemini 實測、指標切換顯示）。

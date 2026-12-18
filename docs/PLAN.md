@@ -1,26 +1,26 @@
 # NexTick — 開發時程規劃
 
-版本：2026-12-15（評估版），2026-12-18 更新現況　狀態：階段 1 已上線（**實機重驗延後**）；優化兩輪完成；**階段 2 開發完成（149 測試全過），待實機驗收**（見下方「下一步」）
+版本：2026-12-15（評估版），2026-12-18 更新現況　狀態：階段 1 已上線（**實機重驗延後**）；優化兩輪完成；階段 2 開發完成；**階段 3 開發完成（173 測試全過，branch `phase3/model`），待實機驗收**（見下方「下一步」）
 
 ## 下一步（2026-12-18，交接給下一位 Agent）
 
-**使用者裁決（2026-12-18）**：暫無時間於 GCP 實機驗收——**先進入階段 2 開發（離線測試驗收）**，
-實機驗收項目集中後補（清單見下）。§11 待決「基準模型預測提前到 eod_job」已裁決：**採納**。
+**使用者裁決（2026-12-18）**：暫無時間於 GCP 實機驗收——先開發、離線測試驗收，
+實機驗收項目集中後補（清單見下）。
 
-**階段 2 進度**（branch `phase2/eod`）——**開發全數完成，待實機驗收**：
-- [x] eod_job 骨幹：OpenAPI Adapter×2（§4.4）、官方收盤覆蓋 `official_close`（§4.3）、
-      日 K 落地（GCS／local）、代號核對（inactive＋系統頁提示）、執行紀錄與結束碼
-- [x] eod_job 指標：vendor 複製 TASK-Schedule `indicators.py`（§5.7，來源 `fd3d233`）＋RSI(14)
-      ＋以來源版本輸出釘住的對照測試（§9 階段 2 驗收第 1 條的離線部分）
-- [x] eod_job 基準模型預測寫入 `predictions/{YYYYMMDD}`（六票趨勢 × KD 時機；
-      <65 個交易日 direction=null 不捏造）
-- [x] 個股頁（30 分圖＝快照顯示價連線、日 K＝官方 candles、五檔、指標讀數；lightweight-charts 4.2.3）
-- [x] 警示：8 種規則 CRUD、盤中/盤後評估、同日去重、事件 API、警示頁 60 秒輪詢＋瀏覽器通知
-- [x] 熱力圖完整版（tooltip 補題材成交量合計）；API `/api/securities/{code}/bars|indicators`、`/api/alerts/*`
+**階段 3 進度**（branch `phase3/model`，含階段 2 邊角）——**開發完成，待實機驗收**：
+- [x] 邊角 FR-06：個股頁指標顯示切換（MA5/20/60 疊日 K、RSI14 與 KD 子圖開關；`?series=1`）
+- [x] FR-09/10 預測查詢與評估面板：`/api/predictions/latest`、`/api/evaluation`（雙基準、
+      近 20/60 命中率、各代號明細）；前端「模型」頁；關卡 3 門檻（§6：樣本 ≥20 且 ≥基準+5pp）
+      未達標時 verdict=insufficient，預測不上主畫面
+- [x] FR-12 題材摘要：eod_job 步驟 5 以官方價重算題材強弱 → Gemini REST（缺 key／呼叫失敗退確定性樣板，
+      不讓 eod 失敗）；`/api/reports/latest`；模型頁顯示
+- [x] FR-13 基本面（部分）：上市估值 BWIBBU_ALL（殖利率/PER/PBR/EPS，欄位名輪詢待實機首跑收斂）；
+      `/api/securities/{code}/fundamentals`＋個股頁 chips；**上櫃估值待補、月營收未含**
+- [ ] FR-11 日報連結：**blocked**——待使用者提供 TASK-Schedule 日報的輸出位置與存取方式（§11-6）
+- [x] 階段 2 全部項目（見 §9 階段 2 與 git history `phase2/eod`，149→173 測試）
 
-**下一步（開發面）**：階段 3（模型評估面板、基本面 FR-13、日報連結 FR-11、Gemini 摘要 FR-12）
-——或先補階段 2 邊角：FR-06 指標「參數可調」的顯示切換 UI、警示 e2e 手動本機驗證。
-**下一步（實機）**：下方清單 7 項（部署含階段 2 全部）。
+**下一步（開發面）**：FR-11（等使用者提供位置）→ 上櫃估值／月營收補齊 → 階段 4。
+**下一步（實機）**：下方清單 7 項（部署含階段 2＋3 全部；Gemini key 見 README）。
 
 **延後的實機驗收清單（補驗時按序執行；全部通過前階段 1 不算驗收通過）**：
 
@@ -29,8 +29,10 @@
 3. 階段 1 重驗收：連續 2 個交易日後 `python3 tools/acceptance.py nextick-517806`（§9 標準：每日 ≥9 ok、≤120 秒、0 次 403/429）。
 4. 部署 eod：`deploy_jobs.sh` 已含 `nextick-eod` Job 與 14:40 排程；非交易日首跑回 `skipped_closed` 屬正常；盤後跑一次確認 `official_close` 覆蓋與代號核對。
 5. One Tap 靜默換發：開頁面逾 1 小時（token 過期）後觀察自動換發。
-6. 階段 2 實機項目：警示觸發後 60 秒內收到瀏覽器通知（§9）；個股頁 30 分/日 K 與指標籽；
-   eod 後 latest 覆蓋為 official_close；TPEX 欄位名首跑確認（錯了改 `PRICE_CANDIDATES`）。
+6. 階段 2＋3 實機項目：警示觸發後 60 秒內收到瀏覽器通知（§9）；個股頁 30 分/日 K、
+   指標切換與基本面 chips；eod 後 latest 覆蓋為 official_close；TPEX 欄位名首跑確認
+   （錯了改 `PRICE_CANDIDATES`）；BWIBBU_ALL 欄位名首跑確認（錯了改 `VALUATION_FIELDS`）；
+   設 `NEXTICK_GEMINI_KEY` 後 eod 摘要為 Gemini 版、無 key 為樣板（皆屬正常）。
 7. 12 月（與之後每月）帳單確認 0 元；GCS bars 用量對照 §7。
 
 **診斷工具（重新驗收時若再出現 partial，查各批錯誤類型是 Timeout 還是連線重置）**：
@@ -65,7 +67,7 @@ curl -s -H "Authorization: Bearer $(gcloud auth print-access-token)" \
 | O9 | MIS 契約測試（地雷 1） | 格式變動是長期維運風險，現有測試用合成 payload | 以關卡 1 實擷的 msgArray 當 fixture，釘住欄位存在性與解析行為 | 小 |
 | O10 | 備份 | Firestore 無備份，誤刪無法復原 | README 補每月手動 `gcloud firestore export` 到 GCS（免費額度內） | 小 |
 
-§11 待決事項（影響階段 2 範圍，非程式）：各題材目標比重、基準模型預測是否提前到階段 2 eod_job、投入模式（全職／兼職）。
+§11 待決事項（非程式）：各題材目標比重、投入模式（全職／兼職）、FR-11 日報輸出位置（§11-6，blocked 中）。
 
 ## 總結
 
@@ -125,7 +127,8 @@ curl -s -H "Authorization: Bearer $(gcloud auth print-access-token)" \
 - [x] 建 Galen-Chu/Nextick repo，將本開發包內容移入（含 `AGENTS.md`、`docs/`）——2026-12-15 完成，本機路徑 `D:\Nextick`
 - [x] 階段 1 開工（先跑 `tools/verify_kit.py` 全綠）——2026-12-15 後端/前端/部署腳本完成，48 測試通過＋本機真實 MIS 一輪 ok（101/101，last×100＋mid_quote×1）；待 GCP 上線驗收
 - [x] 部署腳本實測修正（服務帳戶角色、`--args=`、`^;^` 分隔）並上線——2026-12-16
-- [x] 階段 1 驗收修正（交易日判斷、partial/failed、逾時 30 秒）——2026-12-18 完成（branch `fix/phase1-acceptance`，未 push）；待使用者核准、重新部署（jobs＋服務）與重新驗收
+- [x] 階段 1 驗收修正（交易日判斷、partial/failed、逾時 30 秒）——2026-12-18 完成，已併入 main
+- [x] 階段 2（`phase2/eod`）與階段 3（`phase3/model`）開發——2026-12-18 完成，173 測試全過；FR-11 待使用者提供日報位置
 
 ## 2026-12-15 本次文件異動
 

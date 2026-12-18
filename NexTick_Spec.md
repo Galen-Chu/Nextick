@@ -210,7 +210,7 @@ Nextick/
    Job 結束碼：`ok`、`skipped_closed` 為 0，其餘非 0（Cloud Run 執行清單顯示失敗，失敗可見）。
 6. 一輪目標 ≤ 120 秒（2026-12-18 由 30 秒放寬：Cloud Run 實測每批十幾秒，見 §10 地雷 8），逾時上限 10 分鐘。
 
-**eod_job（14:40）**（2026-12-18 上線：四個步驟皆完成）
+**eod_job（14:40）**（2026-12-18 上線：五個步驟皆完成）
 1. 抓證交所、櫃買 OpenAPI 收盤價，覆蓋 `latest` 的顯示價（`official_close`，§4.3；
    `last_trade_price` 不動），追加日 K 到 GCS（`bars/daily/{code}.json`，同日冪等）。
    交易日以「今日有快照」判斷：無 → `skipped_closed`；單一來源失敗 → `partial`
@@ -223,6 +223,10 @@ Nextick/
 4. 基準模型（六票趨勢 × KD 時機）每日預測寫入 `predictions/{YYYYMMDD}`
    （2026-12-18 使用者裁決自階段 3 提前，使預測史及早累積）；趨勢判定需 ≥65 個交易日 bars，
    上線初期 `direction` 為 null（不捏造）；滾動評估面板與 Gemini 題材摘要（缺 key 退回樣板）屬階段 3。
+5. 題材摘要寫 `reports/{YYYYMMDD}`（FR-12：以官方收盤重算的題材強弱為本；Gemini 優先、
+   缺 key／任何失敗退確定性樣板——金鑰只從環境變數 `NEXTICK_GEMINI_KEY`／`NEXTICK_GEMINI_MODEL`，
+   規則 6）；上市估值寫 `fundamentals/{YYYYMMDD}`（FR-13：殖利率／PER／PBR／EPS，來源
+   `BWIBBU_ALL`，欄位輪詢待實機確認；best-effort，失敗不影響本輪狀態；上櫃估值來源待補）。
 
 ### 5.5 API（FastAPI）
 
@@ -234,7 +238,8 @@ Nextick/
 | `GET /api/securities/{code}/indicators` | 指標序列 |
 | `GET/POST/PUT/DELETE /api/alerts/rules` | 警示規則 |
 | `GET /api/alerts/events?since=` | 觸發紀錄（前端輪詢後發瀏覽器通知） |
-| `GET /api/predictions/latest`、`GET /api/evaluation` | 階段 3 |
+| `GET /api/predictions/latest`、`GET /api/evaluation` | FR-09／10（已上線；關卡 3：未顯著優於基準前，預測只出現在評估頁） |
+| `GET /api/reports/latest`、`GET /api/securities/{code}/fundamentals` | FR-12 每日摘要／FR-13 上市估值 |
 | `GET /api/system/status` | 最近幾次 Job 狀態 |
 
 **登入**：Google 登入（Google Identity Services ID token），後端驗證 email 在允許清單（環境變數）。
@@ -249,7 +254,9 @@ Nextick/
 4. **警示**：規則管理（價格、漲跌幅、RSI、KD 交叉）；開啟頁面時每 60 秒輪詢，觸發時跳瀏覽器通知。
    **實作註記**：同一規則同日僅首次觸發（去重）；延遲（stale）／待補資料不觸發；價格與漲跌幅在
    snapshot 盤中評估、RSI／KD 交叉在 eod 盤後評估。
-5. **模型評估**（階段 3）：命中率、與基準比較、預測 vs 實際圖；未優於基準時標「信心不足」。
+5. **模型評估**（2026-12-18 上線）：命中率（整體／近 20／近 60）、與「明天同今天方向」「永遠猜上漲」
+   兩基準比較、各代號命中率表、每日題材摘要；未達門檻（樣本 ≥20 且 ≥ 基準最大值＋5pp）時標「未顯著
+   優於基準」，預測只在本頁顯示、不上主畫面（關卡 3）。
 6. **系統狀態**：最近 Job、成功檔數、price_kind 分布、被擋次數、資料延遲。
 
 瀏覽器通知只在頁面開著時有效（背景推播需外部推播服務，不在範圍內），畫面上要說明這點。
@@ -288,6 +295,9 @@ TASK-Schedule 同樣是 MIT 授權、同一作者，可以引用其程式碼，�
   （使用者 2026-12-18 裁決：預測史自上線日累積，FR-10 評估面板屆時不必空等）；評估面板與 LightGBM
   評估屬階段 3（須確認 Cloud Run Job 記憶體與耗時仍在免費額度）。
 - **評估**：walk-forward、禁止使用未來資料；與「明天同今天方向」「永遠猜上漲」兩個基準比較；顯示近 20／60 日命中率。
+  實作定義（2026-12-18，`domain/evaluation.py`）：每筆＝「D 盤後預測 D+1 方向」、實際＝下一個官方收盤對 D 收盤
+  的方向（漲/跌/平為獨立類別）；**顯著優於基準＝樣本 ≥20 且命中率 ≥ 兩基準最大值＋5 個百分點**（關卡 3 門檻）；
+  基準在同一評估集合上計算（公平比較）。
 
 ---
 
@@ -346,6 +356,9 @@ TASK-Schedule 同樣是 MIT 授權、同一作者，可以引用其程式碼，�
 ### 階段 3：模型與報告（預估 3 週，工時待程式碼熟悉後重估）
 範圍：基準模型預測、walk-forward 評估面板、基本面（股利、月營收）、連結 TASK-Schedule 台股日報、Gemini 題材摘要。
 **關卡 3**：模型命中率未顯著優於基準時，預測只出現在評估頁，不上主畫面。
+2026-12-18 進度：FR-09／10（預測查詢與評估面板，含關卡 3 門檻實作）、FR-12（Gemini／樣板摘要）、
+FR-13（上市估值，上櫃待補）已實作，離線測試全過；FR-11 日報連結待使用者提供輸出位置（§11-6）；
+基本面「月營收」欄位尚未含（BWIBBU 無營收，另需 OpenAPI 端點，待實機評估）。
 
 ### 階段 4：優化（持續）
 策略回測、效能調校、量能異常（累積 20 天後啟用）。
@@ -374,6 +387,8 @@ TASK-Schedule 同樣是 MIT 授權、同一作者，可以引用其程式碼，�
 3. 各題材目標比重（`config/watchlist.json` 只有核心 80–90%、衛星 10–20% 的總原則）——未決。
 4. NexTick 名稱在 GitHub、npm、PyPI 的可用性與商標查核（若要發佈套件才需要）——暫不需要。
 5. ~~基準模型預測是否提前到階段 2 eod_job~~（2026-12-18 裁決：提前，見 §6）。
+6. **FR-11 日報連結**：TASK-Schedule 台股趨勢日報的輸出位置與存取方式（GCS bucket／物件路徑或
+   公開 URL；兩專案不共用執行環境，需可讀取的具體位置）——2026-12-18 新增，實作前需使用者提供。
 
 ---
 
@@ -408,6 +423,7 @@ TASK-Schedule 同樣是 MIT 授權、同一作者，可以引用其程式碼，�
 | 2026-12-18 | 階段 2 開工＋驗收延後裁決 | 使用者裁決：實機驗收延後（清單見 `docs/PLAN.md`），先進階段 2 開發（離線測試驗收）；§11 裁決基準模型預測提前到 eod_job（§6 更新）。第一塊（branch `phase2/eod`）：eod_job 骨幹——OpenAPI Adapter×2、官方收盤覆蓋、日 K（GCS/local，冪等）、代號核對（來源失敗不判失效）、`nextick-eod` Job 與 14:40 排程進 deploy 腳本。§5.4 eod_job 步驟 1–2 完成、3–4 標〔待實作〕；105 測試全過。TPEX 價量欄位名以實機首跑為準 |
 | 2026-12-18 | 階段 2 第二塊：指標與基準預測 | vendor 複製 TASK-Schedule `indicators.py`（來源 `fd3d233`，§5.7 檔頭註明＋README 清單）；新增 RSI(14)（Wilder）；`daily_indicators()` 寫 `indicators/{date}`、`baseline_predict()`（六票趨勢×KD 時機，<65 日 direction=null 不捏造）寫 `predictions/{date}`；eod_job §5.4 步驟 3–4 全數完成。指標與來源一致性以來源版本輸出釘住的對照測試覆蓋（離線）。125 測試全過 |
 | 2026-12-18 | 階段 2 第三塊：警示與個股頁 | 警示系統（FR-08）：8 種規則（價格/漲跌幅盤中、RSI/KD 交叉盤後）、同規則同日去重、stale 不觸發、CRUD API＋事件查詢；前端警示頁（60 秒輪詢＋瀏覽器通知，首載不回放）。個股頁（FR-02/03/06）：30 分圖＝快照顯示價連線（MIS 無真實 30 分 OHLC，詮釋記於 §5.6）、日 K＝官方 candles、五檔最佳買賣、指標讀數；lightweight-charts 4.2.3（Apache-2.0，出處標示）。熱力圖 tooltip 補題材成交量（FR-05 完整版）。§5.5 階段 2 端點全數上線。149 測試全過；FR-06「參數可調」暫以固定讀數呈現，調整 UI 待驗收回饋 |
+| 2026-12-18 | 階段 2 邊角＋階段 3 | 邊角：FR-06 完成——個股頁 MA5/20/60 疊圖切換、RSI14/KD 子圖切換（indicators?series=1）。階段 3（branch `phase3/model`）：FR-09/10 預測查詢與評估面板（雙基準比較、近 20/60 命中率、關卡 3 門檻＝樣本 ≥20 且 ≥基準+5pp，§6 已記定義；bars 10 分鐘快取）；FR-12 題材摘要（官方價重算強弱→Gemini REST，缺 key/失敗退確定性樣板，key 只走環境變數）；FR-13 上市估值（BWIBBU_ALL 欄位輪詢待實機；上櫃待補；月營收未含）。FR-11 日報連結待使用者提供輸出位置（§11-6）。173 測試全過 |
 
 ---
 
