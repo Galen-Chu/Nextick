@@ -210,17 +210,19 @@ Nextick/
    Job 結束碼：`ok`、`skipped_closed` 為 0，其餘非 0（Cloud Run 執行清單顯示失敗，失敗可見）。
 6. 一輪目標 ≤ 120 秒（2026-12-18 由 30 秒放寬：Cloud Run 實測每批十幾秒，見 §10 地雷 8），逾時上限 10 分鐘。
 
-**eod_job（14:40）**（2026-12-18 骨幹上線：步驟 1–2 完成，3–4 開發中）
+**eod_job（14:40）**（2026-12-18 上線：四個步驟皆完成）
 1. 抓證交所、櫃買 OpenAPI 收盤價，覆蓋 `latest` 的顯示價（`official_close`，§4.3；
    `last_trade_price` 不動），追加日 K 到 GCS（`bars/daily/{code}.json`，同日冪等）。
-   交易��以「今日有快照」判斷：無 → `skipped_closed`；單一來源失敗 → `partial`
+   交易日以「今日有快照」判斷：無 → `skipped_closed`；單一來源失敗 → `partial`
    （該市場不覆蓋、不判失效）；兩來源皆失敗或零筆官方收盤 → `failed`（結束碼非 0）。
 2. 代號核對：觀察清單中不在兩份清單的代號 → `securities.active=false`，並在系統頁提示使用者
    （不要自動替換代號；來源失敗的市場不據此判失效——規則 3）。
-3. 以 `nextick/vendor/task_schedule/indicators.py`（自 TASK-Schedule 複製）計算日線指標，新增 RSI(14)。〔待實作〕
+3. 以 `nextick/vendor/task_schedule/indicators.py`（自 TASK-Schedule `fd3d233` 複製，§5.7）計算日線指標，
+   新增 RSI(14)（`nextick/domain/indicators.py`），寫入 `indicators/{YYYYMMDD}`；與來源版本的一致性由
+   `tests/test_vendor_indicators.py` 的固定資料對照測試釘住（§9 階段 2 驗收第 1 條的離線部分）。
 4. 基準模型（六票趨勢 × KD 時機）每日預測寫入 `predictions/{YYYYMMDD}`
-   （2026-12-18 使用者裁決自階段 3 提前，使預測史及早累積）；滾動評估面板與
-   Gemini 題材摘要（缺 key 退回樣板）屬階段 3。〔待實作〕
+   （2026-12-18 使用者裁決自階段 3 提前，使預測史及早累積）；趨勢判定需 ≥65 個交易日 bars，
+   上線初期 `direction` 為 null（不捏造）；滾動評估面板與 Gemini 題材摘要（缺 key 退回樣板）屬階段 3。
 
 ### 5.5 API（FastAPI）
 
@@ -399,7 +401,8 @@ TASK-Schedule 同樣是 MIT 授權、同一作者，可以引用其程式碼，�
 | 2026-12-18 | 驗收修正實作 | 依使用者裁決完成程式修正（branch `fix/phase1-acceptance`）：snapshot_job 抓完全部批次再判交易日、零筆有效資料 → `failed`（§4.2）；新增 `partial` 狀態、結束碼僅 `ok`／`skipped_closed` 為 0（§5.4）；MIS 逾時 30 秒（§4.1）；前端系統頁狀態色（partial→warn、failed→紅）與文案；README 部署後確認表改 `wall_secs` ≤ 120。60 測試全過、verify_kit 全綠；〔待實作〕標記移除。待重新部署（jobs＋服務）與重新驗收 |
 | 2026-12-18 | 優化第一輪 | 依 PLAN 優化候選完成 O1/O2/O3/O5/O10（branch `optimize/round-1`）：API 層 securities 名稱快取與 `?runs=`（削減 Firestore 讀取，避免輪詢超過免費額度）、前端非盤中退避與系統分頁輪詢、`tools/acceptance.py` 驗收判定工具、GitHub Actions CI（事後補正：repo 自 690784b 即有 CI，O5 屬等價覆寫，見 HISTORY）、README 備份指令。API 契約向後相容（新增查詢參數）；76 測試全過。候選清單見 `docs/PLAN.md` |
 | 2026-12-18 | 優化第二輪 | 完成 O4/O6/O7/O8/O9（branch `optimize/round-2`）：快照 `expireAt`＋Firestore TTL 一年保留（§5.3 已補，NFR-02）、snapshot/latest 同 batch、google 模式缺 Client ID fail-closed（503）、401 時 One Tap 靜默換發、echarts 按需註冊（bundle -51%）、MIS 契約測試 fixture（地雷 1）。91 測試全過 |
-| 2026-12-18 | 階段 2 開工＋驗收延後裁決 | 使用者裁決：實機驗收延後（清單見 `docs/PLAN.md`），先進階段 2 開發（離線測試驗收）；§11 裁決基準模型預測提前到 eod_job（§6 更新）。第一塊（branch `phase2/eod`）：eod_job 骨幡——OpenAPI Adapter×2、官方收盤覆蓋、日 K（GCS/local，冪等）、代號核對（來源失敗不判失效）、`nextick-eod` Job 與 14:40 排程進 deploy 腳本。§5.4 eod_job 步驟 1–2 完成、3–4 標〔待實作〕；105 測試全過。TPEX 價量欄位名以實機首跑為準 |
+| 2026-12-18 | 階段 2 開工＋驗收延後裁決 | 使用者裁決：實機驗收延後（清單見 `docs/PLAN.md`），先進階段 2 開發（離線測試驗收）；§11 裁決基準模型預測提前到 eod_job（§6 更新）。第一塊（branch `phase2/eod`）：eod_job 骨幹——OpenAPI Adapter×2、官方收盤覆蓋、日 K（GCS/local，冪等）、代號核對（來源失敗不判失效）、`nextick-eod` Job 與 14:40 排程進 deploy 腳本。§5.4 eod_job 步驟 1–2 完成、3–4 標〔待實作〕；105 測試全過。TPEX 價量欄位名以實機首跑為準 |
+| 2026-12-18 | 階段 2 第二塊：指標與基準預測 | vendor 複製 TASK-Schedule `indicators.py`（來源 `fd3d233`，§5.7 檔頭註明＋README 清單）；新增 RSI(14)（Wilder）；`daily_indicators()` 寫 `indicators/{date}`、`baseline_predict()`（六票趨勢×KD 時機，<65 日 direction=null 不捏造）寫 `predictions/{date}`；eod_job §5.4 步驟 3–4 全數完成。指標與來源一致性以來源版本輸出釘住的對照測試覆蓋（離線）。125 測試全過 |
 
 ---
 

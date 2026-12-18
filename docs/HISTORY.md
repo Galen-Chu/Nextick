@@ -135,3 +135,17 @@
 - 部署：`deploy_jobs.sh` 部署 `nextick-eod`、`scheduler.sh` 建 14:40 排程（免費額度 2/3 個）。
 - Spec §5.4 步驟 3（指標＋RSI）與步驟 4（基準預測）標〔待實作〕——階段 2 下一塊，連同
   vendor 複製 TASK-Schedule `indicators.py`（來源 HEAD `fd3d233`）。
+
+### 指標與基準預測（同日完成，125 測試全過）
+
+- `nextick/vendor/task_schedule/indicators.py`：自 TASK-Schedule `fd3d233` 整檔複製
+  （§5.7：檔頭註明來源路徑／commit／日期／MIT，`vendor/task_schedule/README.md` 列清單，常數不改）。
+- `nextick/domain/indicators.py`：RSI(14)（Wilder：前 14 檔變化簡單平均初始化即得第 14 檔值，
+  之後平滑——實作時踩過 off-by-one，測試以手算值 2000/34 釘住）、`daily_indicators()`
+  （日 K→最新一期讀數）、`baseline_predict()`（direction＝趨勢映射，confidence＝|票數|/6）。
+- eod_job 步驟 3–4 上線：`indicators/{date}`、`predictions/{date}`（model `baseline_v1`），
+  兩種儲存（Local／Firestore）都有 save/load。
+- **對照測試**（§9 階段 2 驗收第 1 條）：`tests/test_vendor_indicators.py` 的 PINNED 值由
+  來源版本（本機 D:\TASK-Schedule @ fd3d233）以固定輸入實際執行產生；改寫 vendor 需重產並記 §13。
+- 注意：趨勢判定需 ≥65 個交易日 bars——上線初期（約前三個月）預測 direction=null，
+  屬預期；若要加速，可評估盤後 OpenAPI 回補歷史日 K（未排程）。

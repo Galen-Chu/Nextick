@@ -10,9 +10,12 @@
 **階段 2 進度**（branch `phase2/eod`）：
 - [x] eod_job 骨幹：OpenAPI Adapter×2（§4.4）、官方收盤覆蓋 `official_close`（§4.3）、
       日 K 落地（GCS／local）、代號核對（inactive＋系統頁提示）、執行紀錄與結束碼
-- [ ] eod_job 指標：vendor 複製 TASK-Schedule `indicators.py`（§5.7，來源 `fd3d233`）＋RSI(14)＋對照測試
-- [ ] eod_job 基準模型預測寫入 `predictions/{YYYYMMDD}`（六票趨勢 × KD 時機）
+- [x] eod_job 指標：vendor 複製 TASK-Schedule `indicators.py`（§5.7，來源 `fd3d233`）＋RSI(14)
+      ＋以來源版本輸出釘住的對照測試（§9 階段 2 驗收第 1 條的離線部分）
+- [x] eod_job 基準模型預測寫入 `predictions/{YYYYMMDD}`（六票趨勢 × KD 時機；
+      <65 個交易日 direction=null 不捏造）
 - [ ] 個股頁（30 分 K＋日 K、lightweight-charts）、警示規則與瀏覽器通知、熱力圖完整版
+- [ ] API：`/api/securities/{code}/bars`、`/indicators`、`/api/alerts/*`（§5.5）
 
 **延後的實機驗收清單（補驗時按序執行；全部通過前階段 1 不算驗收通過）**：
 
