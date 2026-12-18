@@ -39,7 +39,7 @@ class TestApi:
                            watchlist_path=settings.watchlist_path, gcp_project="",
                            auth_mode="google", allowed_emails=("a@b.c",),
                            google_client_id="xxx.apps.googleusercontent.com",
-                           mis_batch=40, mis_pause=1.0, mis_timeout=15, mis_retries=1)
+                           mis_batch=40, mis_pause=1.0, mis_timeout=30, mis_retries=1)
         app = create_app(s)
         with TestClient(app) as c:
             r = c.get("/api/config")
@@ -145,12 +145,27 @@ class TestAuthGate:
         s = type(settings)(storage_mode="local", data_dir=tmp_path / "d",
                            watchlist_path=settings.watchlist_path, gcp_project="",
                            auth_mode="google", allowed_emails=("a@b.c",),
-                           google_client_id="", mis_batch=40, mis_pause=1.0,
-                           mis_timeout=15, mis_retries=1)
+                           google_client_id="xxx.apps.googleusercontent.com",
+                           mis_batch=40, mis_pause=1.0,
+                           mis_timeout=30, mis_retries=1)
         app = create_app(s)
         with TestClient(app) as c:
             assert c.get("/api/latest").status_code == 401
             assert c.get("/api/health").status_code == 200  # health 不鎖
+
+    def test_google_mode_without_client_id_fails_closed(self, tmp_path, settings):
+        """O6：google 模式缺 client ID → 503，不驗未綁 audience 的 token。"""
+        s = type(settings)(storage_mode="local", data_dir=tmp_path / "d",
+                           watchlist_path=settings.watchlist_path, gcp_project="",
+                           auth_mode="google", allowed_emails=("a@b.c",),
+                           google_client_id="", mis_batch=40, mis_pause=1.0,
+                           mis_timeout=30, mis_retries=1)
+        app = create_app(s)
+        with TestClient(app) as c:
+            r = c.get("/api/latest")
+            assert r.status_code == 503 and "NEXTICK_GOOGLE_CLIENT_ID" in r.json()["detail"]
+            assert c.get("/api/health").status_code == 200  # 診斷用端點仍可用
+            assert c.get("/api/config").status_code == 200
 
     def test_none_mode_is_open(self, seeded):
         app, _ = seeded

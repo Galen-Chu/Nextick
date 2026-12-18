@@ -19,6 +19,15 @@ def build_auth(settings: Settings):
 
         return no_auth
 
+    if not settings.google_client_id:
+        # fail-closed（O6）：沒有 client ID 就無法驗 token 的 audience，
+        # 寧可擋下所有需登入端點，也不驗一個未綁定對象的 token。
+        async def misconfigured() -> None:
+            raise HTTPException(503, "auth_mode=google 但未設定 NEXTICK_GOOGLE_CLIENT_ID"
+                                     "（無法驗 audience，拒絕驗證）")
+
+        return misconfigured
+
     from google.auth.transport.requests import Request as GoogleRequest
     from google.oauth2 import id_token
 
