@@ -52,7 +52,7 @@ curl -s -H "Authorization: Bearer $(gcloud auth print-access-token)" \
 | O2 | 驗收檢查工具 | §9 重驗目前靠人工看網頁彙整 | `tools/acceptance.py`：Cloud Shell 執行，讀 system_runs 自動輸出兩交易日判定表（每日 ok 數、101/101、≤120 秒、403/429） | 小；重驗即用 |
 | O3 | 前端非盤中退避 | 收盤後資料不再變，仍每 60 秒打 3 個 API | 13:30 後輪詢間隔拉長（如 5 分鐘），回到盤中恢復；與 O1 相乘 | 小 |
 | O4 | 資料保留（NFR-02） | snapshots 無清理機制（約 200KB/日累積）；NFR-02 要求快照保存 1 年 | Firestore 欄位型 TTL（官方：TTL 到期刪除不計費）或 eod_job 每日清理（每日 10 筆刪除遠低於免費額度）；採用前先更新 Spec §5.3 | 中 |
-| O5 | CI | repo 無 CI，回歸靠本機自跑 | GitHub Actions：pytest＋verify_kit＋npm build（public repo 免費；private 亦在免費額度內） | 小 |
+| O5 | CI | ~~repo 無 CI~~ **評估誤判**：690784b（2026-12-15）已有 workflow 且每 push 全綠；O5 實為等價覆寫，已還原名稱與 pip cache 並更正文件 | 保留既有 workflow（pytest＋verify_kit＋npm build） | 小 |
 | O6 | 登入體驗與 fail-closed | GSI ID token 1 小時效期，過期後 401 需手動重登；且 `auth_mode=google` 但未設 client ID 時 audience 未驗（`verify_oauth2_token` 傳 None） | 401 時以 `google.accounts.id.prompt()` 靜默換發；後端在 google 模式缺 client ID 直接拒絕啟動/請求 | 小 |
 | O7 | 前端 bundle 瘦身 | echarts 全量 import，單 chunk 1.2MB（gzip 396KB） | 改 `echarts/core`＋只註冊 TreemapChart／Tooltip（tree-shaking）或動態 import | 小 |
 | O8 | 快照寫入一致性 | `save_snapshot` 與 `save_latest` 分開寫，中斷可能不一致（後果輕：下一輪覆蓋） | Firestore batch 包住兩者 | 小 |

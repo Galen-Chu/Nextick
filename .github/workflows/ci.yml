@@ -1,6 +1,6 @@
-# CI（PLAN 優化候選 O5）：Python 測試＋verify_kit＋前端 build。
+# CI（原 690784b 即有，2026-12-18 O5 改寫時未察覺而覆蓋；已還原名稱與 pip cache，內容等價）。
 # 只用 GitHub 免費額度（public repo 無限；private 亦在每月免費分鐘內）。
-name: ci
+name: CI
 
 on:
   push:
@@ -15,6 +15,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
+          cache: pip
       - run: pip install -r requirements-dev.txt
       - run: python -m pytest tests/ -q
       - run: python tools/verify_kit.py

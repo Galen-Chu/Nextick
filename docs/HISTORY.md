@@ -107,3 +107,10 @@
    按需註冊，1,196KB → 581KB（gzip 396→195KB）。
 6. **O9 MIS 契約測試**（`test(mis)`）：`tests/fixtures/mis_msg_sample.json`（關卡 1 欄位格式）
    ＋雙層測試（原始欄位存在／格式、各 price_kind 解析值）；改版時換 fixture 重擷樣本即可。
+
+### 補正（同日，merge 後檢查 Actions 發現）
+
+- **O5 評估有誤**：repo 自 `690784b`（2026-12-15 前端 MVP commit）就有 `.github/workflows/ci.yml`
+  （名稱 `CI`；backend＝requirements-dev＋pytest＋verify_kit、frontend＝npm ci＋build），且每個 push 全綠。
+  本輪 O5 在未察覺下以等價內容覆寫該檔——已還原 workflow 名稱 `CI` 並補回 pip cache，無功能損失；
+  PLAN O5 與 Spec §13 的「repo 無 CI」敘述一併更正。教訓：盤點 repo 時根目錄的隱藏目錄（`.github/`）也要看。

@@ -386,7 +386,7 @@ TASK-Schedule 同樣是 MIT 授權、同一作者，可以引用其程式碼，�
 | 2026-12-15 | 文件更新 | 新增 AGENTS.md、docs/PLAN.md（時程規劃）；附錄 A 新增「交付階段」欄並修正 P0 定義（P0 表重要性、不必然在階段 1 交付）；§5.2、§12 配合更新；根目錄舊 watchlist.json 改名 .obsolete 待刪；verify_kit.py 修正 Windows 編碼崩潰並納入新檔檢查。SA 文件經確認不設離線副本（需求已整併進附錄 A、B，本機亦無存檔） |
 | 2026-12-18 | 階段 1 首次驗收（未通過） | GCP 上線（`nextick-517806`、asia-east1）；12/16、17 驗收未過（誤判休市 7 次、部分批次失敗、每輪多超過 30 秒）。使用者裁決：`partial` 不算成功、MIS 逾時 15→30 秒、每輪上限 30→120 秒。§4.1、§4.2、§5.4、§9 階段 1 驗收、§10 地雷 8–10 更新；標〔待實作〕者程式尚未修改，任務見 `docs/PLAN.md`，經過見 `docs/HISTORY.md` |
 | 2026-12-18 | 驗收修正實作 | 依使用者裁決完成程式修正（branch `fix/phase1-acceptance`）：snapshot_job 抓完全部批次再判交易日、零筆有效資料 → `failed`（§4.2）；新增 `partial` 狀態、結束碼僅 `ok`／`skipped_closed` 為 0（§5.4）；MIS 逾時 30 秒（§4.1）；前端系統頁狀態色（partial→warn、failed→紅）與文案；README 部署後確認表改 `wall_secs` ≤ 120。60 測試全過、verify_kit 全綠；〔待實作〕標記移除。待重新部署（jobs＋服務）與重新驗收 |
-| 2026-12-18 | 優化第一輪 | 依 PLAN 優化候選完成 O1/O2/O3/O5/O10（branch `optimize/round-1`）：API 層 securities 名稱快取與 `?runs=`（削減 Firestore 讀取，避免輪詢超過免費額度）、前端非盤中退避與系統分頁輪詢、`tools/acceptance.py` 驗收判定工具、GitHub Actions CI、README 備份指令。API 契約向後相容（新增查詢參數）；76 測試全過。候選清單見 `docs/PLAN.md` |
+| 2026-12-18 | 優化第一輪 | 依 PLAN 優化候選完成 O1/O2/O3/O5/O10（branch `optimize/round-1`）：API 層 securities 名稱快取與 `?runs=`（削減 Firestore 讀取，避免輪詢超過免費額度）、前端非盤中退避與系統分頁輪詢、`tools/acceptance.py` 驗收判定工具、GitHub Actions CI（事後補正：repo 自 690784b 即有 CI，O5 屬等價覆寫，見 HISTORY）、README 備份指令。API 契約向後相容（新增查詢參數）；76 測試全過。候選清單見 `docs/PLAN.md` |
 | 2026-12-18 | 優化第二輪 | 完成 O4/O6/O7/O8/O9（branch `optimize/round-2`）：快照 `expireAt`＋Firestore TTL 一年保留（§5.3 已補，NFR-02）、snapshot/latest 同 batch、google 模式缺 Client ID fail-closed（503）、401 時 One Tap 靜默換發、echarts 按需註冊（bundle -51%）、MIS 契約測試 fixture（地雷 1）。91 測試全過 |
 
 ---
