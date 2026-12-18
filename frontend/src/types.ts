@@ -13,6 +13,8 @@ export interface Quote {
   change_pct: number | null;
   cum_volume_lots: number | null;
   data_time: string | null;
+  bid1?: number | null;  // 五檔最佳買價（FR-03）
+  ask1?: number | null;
   source?: string;
   themes?: string[];
 }
@@ -94,4 +96,61 @@ export interface AppConfig {
   auth_mode: 'none' | 'google';
   google_client_id?: string | null;
   version?: string;
+}
+
+// ---- 階段 2：個股與警示 ----
+
+export interface DailyBar {
+  date: string;
+  open: number | null; high: number | null; low: number | null;
+  close: number | null; volume: number | null;
+}
+
+export interface IntradayPoint {
+  t: string;  // 20261215T1030 形式（快照時點）
+  price: number;
+  price_kind: PriceKind | null;
+  volume: number | null;
+  cum_volume_lots: number | null;
+}
+
+export interface BarsResponse {
+  code: string;
+  interval: '1d' | '30m';
+  bars?: DailyBar[];
+  points?: IntradayPoint[];
+}
+
+export interface IndicatorSnapshot {
+  code?: string;
+  date?: string | null;
+  ready?: boolean;
+  ma_arrangement?: string;
+  macd_state?: string;
+  rsi14?: number | null;
+  volume_ratio?: number | null;
+  kd?: { k: number; d: number; zone: string; zone_label: string; cross: string | null } | null;
+  trend?: { key: string; label: string; total: number; votes: Record<string, number> } | null;
+}
+
+export interface AlertRule {
+  id: string;
+  code: string;
+  kind: string;
+  value: number;
+  note: string;
+  active: boolean;
+  created_at?: string;
+}
+
+export interface AlertEvent {
+  id: string;
+  ts: string;
+  slot?: string;
+  rule_id: string;
+  code: string;
+  kind: string;
+  threshold?: number;
+  value?: number;
+  message: string;
 }

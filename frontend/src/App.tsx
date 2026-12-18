@@ -6,11 +6,14 @@ import { pollDelayMs } from './polling';
 import Overview from './pages/Overview';
 import WatchlistPage from './pages/WatchlistPage';
 import SystemPage from './pages/SystemPage';
+import StockPage from './pages/StockPage';
+import AlertsPage from './pages/AlertsPage';
 
-type Tab = 'overview' | 'watchlist' | 'system';
+type Tab = 'overview' | 'watchlist' | 'stock' | 'alerts' | 'system';
 
 export default function App() {
   const [tab, setTab] = useState<Tab>('overview');
+  const [stockCode, setStockCode] = useState<string | null>(null);
   const [latest, setLatest] = useState<Latest | null>(null);
   const [watchlist, setWatchlist] = useState<Watchlist | null>(null);
   const [status, setStatus] = useState<SystemStatus | null>(null);
@@ -111,6 +114,7 @@ export default function App() {
         <nav className="tabs">
           <button className={tab === 'overview' ? 'on' : ''} onClick={() => setTab('overview')}>總覽</button>
           <button className={tab === 'watchlist' ? 'on' : ''} onClick={() => setTab('watchlist')}>觀察清單</button>
+          <button className={tab === 'alerts' ? 'on' : ''} onClick={() => setTab('alerts')}>警示</button>
           <button className={tab === 'system' ? 'on' : ''} onClick={() => setTab('system')}>系統</button>
         </nav>
         <div className="header-right">
@@ -139,14 +143,22 @@ export default function App() {
         )}
         {tab === 'watchlist' && (
           <WatchlistPage latest={latest} watchlist={watchlist} themeFilter={themeFilter}
-            setThemeFilter={setThemeFilter} />
+            setThemeFilter={setThemeFilter}
+            onPickStock={(c) => { setStockCode(c); setTab('stock'); }} />
         )}
+        {tab === 'stock' && stockCode && (
+          <StockPage code={stockCode}
+            quote={latest?.quotes?.[stockCode] ?? null}
+            onBack={() => setTab('watchlist')} />
+        )}
+        {tab === 'alerts' && <AlertsPage watchlist={watchlist} />}
         {tab === 'system' && <SystemPage status={status} />}
       </main>
 
       <footer className="footer">
         資料來源：證交所基本市況網站（MIS）。盤中多數標的為報價推估價，滑鼠看「類型」欄。
         指標與模型結果僅供參考，<b>不構成投資建議</b>。
+        圖表：TradingView <a href="https://www.tradingview.com/lightweight-charts/" target="_blank" rel="noreferrer">lightweight-charts</a>（Apache-2.0）。
         {loadedAt && <span>　頁面更新：{fmtDateTime(loadedAt.toISOString())}</span>}
       </footer>
     </div>

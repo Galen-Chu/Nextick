@@ -29,6 +29,8 @@ interface Props {
 
 export default function Overview({ latest, watchlist, ups, downs, flats, onPickTheme }: Props) {
   const chartRef = useRef<HTMLDivElement>(null);
+  const latestRef = useRef(latest);
+  latestRef.current = latest;  // tooltip 隨輪詢更新，而不重建圖表
   const themes = useMemo(() => new Map((latest?.themes ?? []).map((t) => [t.id, t])), [latest]);
 
   useEffect(() => {
@@ -54,8 +56,12 @@ export default function Overview({ latest, watchlist, ups, downs, flats, onPickT
         formatter: (p: { data: { id?: string } }) => {
           const t = p.data?.id ? themes.get(p.data.id) : null;
           if (!t) return '';
+          const vol = Object.values(latestRef.current?.quotes ?? {})
+            .filter((q) => (q.themes ?? []).includes(t.id))
+            .reduce((s, q) => s + (q.cum_volume_lots ?? 0), 0);
           return `<b>${t.name}</b><br/>平均漲跌 ${fmtPct(t.avg_change_pct)}` +
             `<br/>上漲 ${t.advancers}／下跌 ${t.decliners}／共 ${t.member_count} 檔` +
+            `<br/>成交量合計 ${vol.toLocaleString()} 張` +
             `<br/><span style="color:#888">${t.driver}</span>`;
         },
       },

@@ -38,3 +38,18 @@ export async function apiGet<T>(path: string): Promise<T> {
   if (!res.ok) throw new Error(`API ${res.status}`);
   return res.json() as Promise<T>;
 }
+
+export async function apiSend<T>(path: string, method: 'POST' | 'PUT' | 'DELETE',
+                                 body?: unknown): Promise<T> {
+  const headers: Record<string, string> = {};
+  const token = getToken();
+  if (token) headers.Authorization = `Bearer ${token}`;
+  if (body !== undefined) headers['Content-Type'] = 'application/json';
+  const res = await fetch(path, { method, headers, body: body === undefined ? undefined : JSON.stringify(body) });
+  if (res.status === 401) {
+    window.dispatchEvent(new CustomEvent(unauthorizedEvent));
+    throw new Error('未登入或登入已過期');
+  }
+  if (!res.ok) throw new Error(`API ${res.status}`);
+  return res.json() as Promise<T>;
+}

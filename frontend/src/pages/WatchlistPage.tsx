@@ -8,11 +8,12 @@ interface Props {
   watchlist: Watchlist | null;
   themeFilter: string | null;
   setThemeFilter: (v: string | null) => void;
+  onPickStock: (code: string) => void;
 }
 
 type SortKey = 'code' | 'name' | 'price' | 'change_pct' | 'cum_volume_lots';
 
-export default function WatchlistPage({ latest, watchlist, themeFilter, setThemeFilter }: Props) {
+export default function WatchlistPage({ latest, watchlist, themeFilter, setThemeFilter, onPickStock }: Props) {
   const [sortKey, setSortKey] = useState<SortKey>('code');
   const [asc, setAsc] = useState(true);
   const [search, setSearch] = useState('');
@@ -86,7 +87,7 @@ export default function WatchlistPage({ latest, watchlist, themeFilter, setTheme
           </thead>
           <tbody>
             {rows.map((q) => (
-              <tr key={q.code}>
+              <tr key={q.code} className="clickable" onClick={() => onPickStock(q.code)}>
                 <td className="mono">{q.code}</td>
                 <td>{q.name ?? '—'}</td>
                 <td className="tags-cell">
