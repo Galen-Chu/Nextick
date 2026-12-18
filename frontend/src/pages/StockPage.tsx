@@ -26,8 +26,10 @@ interface SeriesPayload {
 }
 
 interface Fundamentals {
-  yield_rate?: number | null; per?: number | null;
-  pbr?: number | null; eps?: number | null; date?: string | null;
+  yield_rate?: number | null; per?: number | null; pbr?: number | null;
+  dividend?: number | null; date?: string | null;
+  revenue?: number | null; revenue_month?: string | null;
+  revenue_yoy_pct?: number | null; revenue_cum_yoy_pct?: number | null;
 }
 
 const MA_COLORS = { ma5: '#1565c0', ma20: '#ef6c00', ma60: '#6a1b9a' } as const;
@@ -226,17 +228,31 @@ export default function StockPage({ code, quote, onBack }: Props) {
         </div>
       )}
 
-      <h2 className="section-title">基本面（上市估值，最近盤後）</h2>
-      {fund?.yield_rate != null || fund?.per != null || fund?.eps != null ? (
+      <h2 className="section-title">基本面（最近盤後{fund?.date ? `，${fund.date}` : ''}）</h2>
+      {fund?.yield_rate != null || fund?.per != null || fund?.revenue != null ? (
         <div className="chip-row">
           <span className="chip">殖利率：{fund?.yield_rate != null ? `${fund.yield_rate.toFixed(2)}%` : '—'}</span>
           <span className="chip">本益比：{fund?.per != null ? fund.per.toFixed(2) : '—'}</span>
           <span className="chip">股價淨值比：{fund?.pbr != null ? fund.pbr.toFixed(2) : '—'}</span>
-          <span className="chip">EPS（季）：{fund?.eps != null ? fund.eps.toFixed(2) : '—'}</span>
+          {fund?.dividend != null && (
+            <span className="chip">每股股利：{fund.dividend.toFixed(2)} 元（上櫃來源）</span>
+          )}
+          {fund?.revenue != null && (
+            <span className="chip">
+              月營收{fund.revenue_month ? `（${fund.revenue_month}）` : ''}：
+              {(fund.revenue / 1e5).toLocaleString('zh-TW', { maximumFractionDigits: 0 })} 億
+              {fund.revenue_yoy_pct != null && (
+                <span className={pctClass(fund.revenue_yoy_pct)}>
+                  （年增 {fund.revenue_yoy_pct >= 0 ? '+' : ''}{fund.revenue_yoy_pct.toFixed(1)}%）
+                </span>
+              )}
+            </span>
+          )}
         </div>
       ) : (
         <p className="dim">
-          待補（上市估值來源為證交所 BWIBBU_ALL；上櫃估值來源待補；欄位以實機首跑確認）。
+          待補（上市估值＝證交所 BWIBBU_ALL、上櫃估值＝櫃買 peratio、月營收＝MOPS t187ap05，
+          皆由 eod_job 盤後寫入；當日來源失敗或缺值如實顯示待補）。
         </p>
       )}
     </section>

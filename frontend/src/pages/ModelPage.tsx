@@ -18,6 +18,7 @@ interface Evaluation {
 
 interface ReportDoc {
   date?: string; model?: string; summary?: string; generated_at?: string;
+  daily_report?: { name?: string; url?: string; modified?: string };
   empty?: boolean;
 }
 
@@ -73,6 +74,19 @@ export default function ModelPage({ watchlist }: { watchlist: Watchlist | null }
       {report?.summary
         ? <p className="report-text">{report.summary}<span className="dim">（{fmtDateTime(report.generated_at ?? '')}）</span></p>
         : <p className="dim">尚無摘要（等待 eod_job；Gemini key 未設時以樣板產生）。</p>}
+      {report && !report.empty && (
+        report.daily_report?.url ? (
+          <p className="report-text">
+            TASK-Schedule 台股日報：
+            <a href={report.daily_report.url} target="_blank" rel="noreferrer">
+              {report.daily_report.name ?? report.daily_report.url}
+            </a>
+            <span className="dim">（修改於 {fmtDateTime(report.daily_report.modified ?? '')}）</span>
+          </p>
+        ) : (
+          <p className="dim">TASK-Schedule 日報連結：未取得（eod 未設定 NEXTICK_DRIVE_FOLDER_ID，或該步驟失敗——詳系統紀錄）。</p>
+        )
+      )}
 
       <h2 className="section-title">最近一輪預測（{preds?.date ?? '—'}，{preds?.model ?? ''}）</h2>
       {preds?.empty || latestPreds.length === 0 ? (
