@@ -7,8 +7,8 @@
 
 ## 狀態
 
-階段 1（MVP）開發中：後端（MIS Adapter、snapshot job、本地/Firestore 儲存、FastAPI）、
-前端（總覽熱力圖、觀察清單、系統狀態）與部署腳本已就緒；待 GCP 專案設定後上線驗收（見 `docs/PLAN.md`）。
+階段 1（MVP）已上線 GCP；階段 2（盤後 eod_job、日線指標＋RSI、基準模型預測、警示系統、個股頁）
+開發完成、離線測試全過，實機驗收延後集中補（清單見 `docs/PLAN.md`）。
 
 ## 文件
 

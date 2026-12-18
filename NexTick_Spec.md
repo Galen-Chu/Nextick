@@ -243,8 +243,12 @@ Nextick/
 
 1. **總覽**：15 題材熱力圖，依 4 個分類分區（`config/watchlist.json` 的 `categories`）、大盤狀態、最後更新時間。
 2. **觀察清單**：表格（代號、名稱、顯示價＋價格類型標籤、漲跌幅、累計量、資料時間），可依題材篩選與排序。
-3. **個股頁**：30 分 K＋日 K（lightweight-charts）、MA／KD／MACD／RSI、基本面（階段 3）。
-4. **警示**：規則管理（價格、漲跌幅、指標交叉）；開啟頁面時每 60 秒輪詢，觸發時跳瀏覽器通知。
+3. **個股頁**：30 分 K＋日 K（lightweight-charts，Apache-2.0 出處標示於頁尾）、MA／KD／MACD／RSI、基本面（階段 3）。
+   **詮釋（2026-12-18 實作）**：30 分圖以快照顯示價連線＋量差長條呈現（MIS 無每 30 分真實 OHLC，
+   不畫 K 棒以免誤導——規則 3／4）；日 K 為官方 OHLCV candles；指標為最近盤後讀數。
+4. **警示**：規則管理（價格、漲跌幅、RSI、KD 交叉）；開啟頁面時每 60 秒輪詢，觸發時跳瀏覽器通知。
+   **實作註記**：同一規則同日僅首次觸發（去重）；延遲（stale）／待補資料不觸發；價格與漲跌幅在
+   snapshot 盤中評估、RSI／KD 交叉在 eod 盤後評估。
 5. **模型評估**（階段 3）：命中率、與基準比較、預測 vs 實際圖；未優於基準時標「信心不足」。
 6. **系統狀態**：最近 Job、成功檔數、price_kind 分布、被擋次數、資料延遲。
 
@@ -403,6 +407,7 @@ TASK-Schedule 同樣是 MIT 授權、同一作者，可以引用其程式碼，�
 | 2026-12-18 | 優化第二輪 | 完成 O4/O6/O7/O8/O9（branch `optimize/round-2`）：快照 `expireAt`＋Firestore TTL 一年保留（§5.3 已補，NFR-02）、snapshot/latest 同 batch、google 模式缺 Client ID fail-closed（503）、401 時 One Tap 靜默換發、echarts 按需註冊（bundle -51%）、MIS 契約測試 fixture（地雷 1）。91 測試全過 |
 | 2026-12-18 | 階段 2 開工＋驗收延後裁決 | 使用者裁決：實機驗收延後（清單見 `docs/PLAN.md`），先進階段 2 開發（離線測試驗收）；§11 裁決基準模型預測提前到 eod_job（§6 更新）。第一塊（branch `phase2/eod`）：eod_job 骨幹——OpenAPI Adapter×2、官方收盤覆蓋、日 K（GCS/local，冪等）、代號核對（來源失敗不判失效）、`nextick-eod` Job 與 14:40 排程進 deploy 腳本。§5.4 eod_job 步驟 1–2 完成、3–4 標〔待實作〕；105 測試全過。TPEX 價量欄位名以實機首跑為準 |
 | 2026-12-18 | 階段 2 第二塊：指標與基準預測 | vendor 複製 TASK-Schedule `indicators.py`（來源 `fd3d233`，§5.7 檔頭註明＋README 清單）；新增 RSI(14)（Wilder）；`daily_indicators()` 寫 `indicators/{date}`、`baseline_predict()`（六票趨勢×KD 時機，<65 日 direction=null 不捏造）寫 `predictions/{date}`；eod_job §5.4 步驟 3–4 全數完成。指標與來源一致性以來源版本輸出釘住的對照測試覆蓋（離線）。125 測試全過 |
+| 2026-12-18 | 階段 2 第三塊：警示與個股頁 | 警示系統（FR-08）：8 種規則（價格/漲跌幅盤中、RSI/KD 交叉盤後）、同規則同日去重、stale 不觸發、CRUD API＋事件查詢；前端警示頁（60 秒輪詢＋瀏覽器通知，首載不回放）。個股頁（FR-02/03/06）：30 分圖＝快照顯示價連線（MIS 無真實 30 分 OHLC，詮釋記於 §5.6）、日 K＝官方 candles、五檔最佳買賣、指標讀數；lightweight-charts 4.2.3（Apache-2.0，出處標示）。熱力圖 tooltip 補題材成交量（FR-05 完整版）。§5.5 階段 2 端點全數上線。149 測試全過；FR-06「參數可調」暫以固定讀數呈現，調整 UI 待驗收回饋 |
 
 ---
 

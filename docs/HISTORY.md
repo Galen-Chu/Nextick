@@ -149,3 +149,17 @@
   來源版本（本機 D:\TASK-Schedule @ fd3d233）以固定輸入實際執行產生；改寫 vendor 需重產並記 §13。
 - 注意：趨勢判定需 ≥65 個交易日 bars——上線初期（約前三個月）預測 direction=null，
   屬預期；若要加速，可評估盤後 OpenAPI 回補歷史日 K（未排程）。
+
+### 警示系統與個股頁（同日完成，149 測試全過、前端 build 成功）
+
+- **警示（FR-08）**：`domain/alerts` 八種規則——盤中 price/change_pct（≥/≤、stale 不觸發）、
+  盤後 RSI（≥/≤）與 KD 金/死叉；snapshot_job／eod_job 各評估所轄 kind，觸發寫
+  `alert_events/{date}`（同規則同日去重）並計入 run.alerts。API：rules CRUD（驗證）、
+  events?since=。前端警示頁：60 秒輪詢、瀏覽器 Notification（首次載入不回放歷史；
+  「只在頁面開著時有效」如實標示）。
+- **個股頁（FR-02/03/06）**：lightweight-charts 4.2.3（Apache-2.0，footer 出處標示）。
+  30 分圖＝快照顯示價連線＋量差（MIS 無真實 30 分 OHLC，不畫假 K 棒——詮釋記於 Spec §5.6）；
+  日 K＝官方 OHLCV candles；五檔最佳買賣（FR-03）；指標籽（均線排列/MACD/RSI/KD/量比/趨勢）。
+- 熱力圖 tooltip 補題材成交量合計（FR-05 完整版）；觀察清單點列進個股頁。
+- **未做（如實）**：FR-06「參數可調」只到固定讀數（未做切換 UI，待驗收回饋）；
+  瀏覽器通知的 60 秒送達屬實機驗收項目（延後清單第 6 項）。
