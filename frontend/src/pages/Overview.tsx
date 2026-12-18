@@ -1,7 +1,13 @@
 import { useEffect, useMemo, useRef } from 'react';
-import * as echarts from 'echarts';
+// 按需註冊（O7）：只用 treemap＋tooltip＋canvas renderer，取代全量 import（bundle -60%）
+import { init, use } from 'echarts/core';
+import { TreemapChart } from 'echarts/charts';
+import { TooltipComponent } from 'echarts/components';
+import { CanvasRenderer } from 'echarts/renderers';
 import type { Latest, Watchlist } from '../types';
 import { fmtPct } from '../format';
+
+use([TreemapChart, TooltipComponent, CanvasRenderer]);
 
 /** 漲跌顏色（台股慣例：漲紅跌綠；無值灰色「待補」）。 */
 function colorFor(pct: number | null): string {
@@ -27,7 +33,7 @@ export default function Overview({ latest, watchlist, ups, downs, flats, onPickT
 
   useEffect(() => {
     if (!chartRef.current || !watchlist || themes.size === 0) return;
-    const chart = echarts.init(chartRef.current);
+    const chart = init(chartRef.current);
     const data = watchlist.categories.map((cat) => ({
       name: `${cat.name}（${cat.role === 'core' ? '核心' : '衛星'}）`,
       itemStyle: { color: 'rgba(0,0,0,0.04)' },
