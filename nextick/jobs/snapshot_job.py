@@ -1,10 +1,12 @@
 """snapshot_job（§5.4，盤中每 30 分鐘一次）：
 
-1. 判斷交易日（§4.2：第一批回應多數 d != 今天 → 休市，記錄後結束）
-2. 讀 securities，新代號先解析市場別（§4.1）
+1. 讀 securities，新代號先解析市場別（§4.1）
+2. 抓完全部批次後判斷交易日（§4.2：多數標的 d != 今天 → 休市 skipped_closed；
+   零筆有效資料 → failed，不可當休市）
 3. 依 §4.3 計算顯示價；last_trade_price 只在 z 有值時更新、跨快照保留
 4. 計算題材強弱（等權平均），寫入 Firestore／本地
-5. 寫執行紀錄；任一批 403/429 → status=blocked、保留上一筆快照（規則 5）
+5. 寫執行紀錄（§5.4）：任一批重試後仍失敗 → partial；任一批 403/429 → blocked、
+   保留上一筆快照（規則 5）
 
 執行：python -m nextick.jobs.snapshot_job
 """
@@ -143,21 +145,22 @@ def run_snapshot(settings: Settings | None = None, adapter: MisAdapter | None = 
         prev_quotes = (prev_latest or {}).get("quotes", {})
         channels = [f"{(securities.get(c) or {}).get('market', 'tse')}_{c}.tw" for c in codes]
 
-        # 第一批先抓，用它判斷交易日（§4.2）
-        first, first_meta = adapter.fetch_channels(channels[:adapter.batch])
-        if not is_trading_day(first, date):
-            log(f"  多數標的資料日期非今日（{date}）→ 休市，本輪結束")
-            return finish(status="skipped_closed", resolved=0, priced=0,
-                          batches=first_meta, mis_blocked=0)
-        items, meta = first, list(first_meta)
-        if len(channels) > adapter.batch:
-            rest, rest_meta = adapter.fetch_channels(channels[adapter.batch:])
-            items.extend(rest)
-            meta.extend(rest_meta)
+        # 先抓完全部批次，再以所有回應判斷交易日（§4.2、地雷 9）
+        items, meta = adapter.fetch_channels(channels)
     except MisBlocked as e:
         log(f"  ✗ {e}；保留上一筆快照（標「延遲」）")
         return finish(status="blocked", resolved=0, priced=0, mis_blocked=1,
                       errors=run["errors"] + [{"step": "mis", "status": e.status, "error": str(e)}])
+
+    resolved = len({m.get("c") for m in items if m.get("c")})
+    if not any(m.get("d") for m in items):
+        log("  一筆有效資料都沒抓到 → failed（不是休市，§4.2）")
+        return finish(status="failed", resolved=resolved, priced=0,
+                      batches=meta, mis_blocked=0)
+    if not is_trading_day(items, date):
+        log(f"  多數標的資料日期非今日（{date}）→ 休市，本輪結束")
+        return finish(status="skipped_closed", resolved=resolved, priced=0,
+                      batches=meta, mis_blocked=0)
 
     quotes = build_quotes(codes, items, prev_quotes, now)
     attach_themes(quotes, watchlist)
@@ -178,13 +181,18 @@ def run_snapshot(settings: Settings | None = None, adapter: MisAdapter | None = 
     repo.save_themes_if_absent(watchlist)
     run["errors"].extend([{"step": "mis", **{k: b[k] for k in ("status", "error") if k in b}}
                           for b in meta if b.get("error")])
-    return finish(status="ok", resolved=len({m.get("c") for m in items if m.get("c")}),
+    batch_failed = any(b.get("error") for b in meta)
+    return finish(status="partial" if batch_failed else "ok", resolved=resolved,
                   priced=priced, price_kinds=kinds, mis_blocked=0, batches=meta)
 
 
+def exit_code(status: str) -> int:
+    """§5.4：只有 ok、skipped_closed 結束碼為 0（失敗要被看見）。"""
+    return 0 if status in ("ok", "skipped_closed") else 1
+
+
 def main() -> int:
-    run = run_snapshot()
-    return 0 if run["status"] in ("ok", "skipped_closed") else 1
+    return exit_code(run_snapshot()["status"])
 
 
 if __name__ == "__main__":

@@ -1,8 +1,8 @@
 """snapshot_job 端到端（假 MIS、本地儲存）：§5.4 全流程與驗收重點。"""
 import datetime as dt
 
-from nextick.jobs.snapshot_job import (attach_themes, build_quotes, is_trading_day,
-                                       run_snapshot)
+from nextick.jobs.snapshot_job import (attach_themes, build_quotes, exit_code,
+                                       is_trading_day, run_snapshot)
 from nextick.storage.local_repo import LocalRepo
 from nextick.util import TPE
 
@@ -98,7 +98,7 @@ class TestRunSnapshot:
         assert ok_run["status"] == "ok"
         before = repo.get_latest()
         later = NOW + dt.timedelta(minutes=30)
-        ad = make_adapter(market_map, block_on_calls={2})  # 第一批成功、其餘被擋
+        ad = make_adapter(market_map, block_on_batches={2})  # 第一批成功、第二批被擋
         run = run_snapshot(settings, adapter=ad, repo=repo, now=later, log=lambda *_: None)
         assert run["status"] == "blocked" and run["mis_blocked"] == 1
         assert repo.get_latest() == before  # 保留上一筆（不覆蓋、不捏造）
@@ -141,3 +141,66 @@ class TestRunSnapshot:
                             now=NOW + dt.timedelta(minutes=30), log=lambda *_: None)
         assert run2["status"] == "ok"
         assert ad.resolve_calls == 0
+
+
+class TestPartialAndFailed:
+    """§4.2／§5.4：抓取失敗不可當休市；批失敗 → partial；零筆有效資料 → failed。"""
+
+    def test_first_batch_fail_is_partial_not_closed(self, settings, market_map, watchlist):
+        """第一批（40 檔）重試後仍逾時、其餘批有今日資料 → partial，不可誤判休市。"""
+        repo = LocalRepo(settings.data_dir)
+        ad = make_adapter(market_map, fail_batches={1})
+        run = run_snapshot(settings, adapter=ad, repo=repo, now=NOW, log=lambda *_: None)
+        assert run["status"] == "partial"
+        assert run["resolved"] == len(watchlist["unique_codes"]) - 40
+        assert exit_code(run["status"]) != 0
+        assert any(e.get("step") == "mis" for e in run["errors"])  # 失敗批留在 errors
+        latest = repo.get_latest()  # 有資料的批仍寫入
+        assert latest is not None
+        missing = [q for q in latest["quotes"].values() if q.get("source") == "missing"]
+        assert len(missing) == 40  # 失敗批首輪無前筆 → 待補（NFR-03）
+
+    def test_partial_carries_stale_from_prev_round(self, settings, market_map, watchlist):
+        """前輪 ok、本輪第二批失敗 → partial，該批標的沿用上一筆（stale、延遲）。"""
+        repo = LocalRepo(settings.data_dir)
+        run1 = run_snapshot(settings, adapter=make_adapter(market_map), repo=repo,
+                            now=NOW, log=lambda *_: None)
+        assert run1["status"] == "ok"
+        prev = repo.get_latest()
+        later = NOW + dt.timedelta(minutes=30)
+        ad = make_adapter(market_map, fail_batches={2})
+        run2 = run_snapshot(settings, adapter=ad, repo=repo, now=later, log=lambda *_: None)
+        assert run2["status"] == "partial"
+        assert run2["resolved"] == len(watchlist["unique_codes"]) - 40
+        q = repo.get_latest()["quotes"][watchlist["unique_codes"][40]]
+        prev_q = prev["quotes"][watchlist["unique_codes"][40]]
+        assert q["price_kind"] == "stale" and q["price"] == prev_q["price"]
+        assert q["data_time"] == prev_q["data_time"]  # 顯示資料時間（規則 3）
+
+    def test_all_batches_fail_is_failed(self, settings, market_map):
+        """全部批次重試後仍失敗 → failed（非 skipped_closed）、結束碼非 0、不寫快照。"""
+        repo = LocalRepo(settings.data_dir)
+        ad = make_adapter(market_map, fail_batches={1, 2, 3})
+        run = run_snapshot(settings, adapter=ad, repo=repo, now=NOW, log=lambda *_: None)
+        assert run["status"] == "failed"
+        assert run["resolved"] == 0 and run["priced"] == 0
+        assert exit_code(run["status"]) != 0
+        assert repo.get_latest() is None  # 不寫快照（不捏造）
+        assert repo.list_runs()[0]["status"] == "failed"
+
+    def test_zero_valid_data_is_failed_not_closed(self, settings, market_map):
+        """有 HTTP 回應但全無資料日期（零筆有效資料）→ failed，不是休市（§4.2）。"""
+        repo = LocalRepo(settings.data_dir)
+        ad = make_adapter(market_map)
+        ad.fetch_channels = lambda channels: (
+            [{"c": "2330", "n": "無日期", "ex": "tse", "z": "100"}],
+            [{"size": len(channels), "secs": 0.01, "got": 1, "rtcode": "0000",
+              "attempt": 1, "status": 200}])
+        run = run_snapshot(settings, adapter=ad, repo=repo, now=NOW, log=lambda *_: None)
+        assert run["status"] == "failed"
+        assert repo.get_latest() is None
+
+    def test_exit_code_only_ok_and_closed_are_zero(self):
+        assert exit_code("ok") == 0 and exit_code("skipped_closed") == 0
+        for s in ("partial", "failed", "blocked"):
+            assert exit_code(s) != 0
