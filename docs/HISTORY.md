@@ -87,3 +87,23 @@
 5. **O10 備份**：README 部署後確認段補每月手動 `gcloud firestore export` 指令。
 
 待辦不變：使用者重新部署（jobs＋服務）與重驗（可用 `tools/acceptance.py`）；O4、O6–O9 未做。
+
+## 2026-12-18（續三）　優化第二輪（branch `optimize/round-2`，自 round-1 堆疊）
+
+完成其餘 5 項候選（pytest 91 全過、verify_kit 全綠、前端 build 成功）：
+
+1. **O4 快照保留（NFR-02）**（`feat(storage)`）：`FirestoreRepo.save_snapshot` 注入 `expireAt`
+   （寫入日＋365 天）；README 部署步驟 6 補一次性 `gcloud firestore fields ttls update expireAt
+   --collection-group=slots`（Firestore TTL 到期刪除不計費）。`latest`／`securities`／
+   `system_runs` 不過期。Spec §5.3 已補機制。**gcloud TTL 指令本機未實測**，部署時執行、
+   錯誤訊息貼回即可修正。
+2. **O8 寫入一致性**（同上 commit）：`save_snapshot_and_latest` 把快照與 `latest/current`
+   包進同一 Firestore batch；snapshot_job 改用之。
+3. **O6 fail-closed**（`fix(auth)`）：`auth_mode=google` 但缺 `NEXTICK_GOOGLE_CLIENT_ID` 時，
+  受保護端點回 503（原本 `audience=None` 等於不驗對象）；health／api/config 仍可診斷。
+4. **O6 前端換發**（`fix(frontend)`）：401 事件觸發 `google.accounts.id.prompt()`（One Tap），
+   有 Google 工作階段即靜默換發 ID token，每小時過期不再需手動登入。
+5. **O7 bundle 瘦身**（`perf(frontend)`）：echarts 改 `echarts/core`＋Treemap＋Tooltip＋Canvas
+   按需註冊，1,196KB → 581KB（gzip 396→195KB）。
+6. **O9 MIS 契約測試**（`test(mis)`）：`tests/fixtures/mis_msg_sample.json`（關卡 1 欄位格式）
+   ＋雙層測試（原始欄位存在／格式、各 price_kind 解析值）；改版時換 fixture 重擷樣本即可。

@@ -1,6 +1,6 @@
 # NexTick — 開發時程規劃
 
-版本：2026-12-15（評估版），2026-12-18 更新現況　狀態：階段 1 已上線；驗收修正（已 merge main）與優化第一輪（branch `optimize/round-1`）完成，待重新部署與重驗（見下方「下一步」）
+版本：2026-12-15（評估版），2026-12-18 更新現況　狀態：階段 1 已上線；驗收修正（已 merge main）與優化兩輪（branch `optimize/round-2`，含 round-1）完成，待重新部署與重驗（見下方「下一步」）
 
 ## 下一步（2026-12-18，交接給下一位 Agent）
 
@@ -42,7 +42,9 @@ curl -s -H "Authorization: Bearer $(gcloud auth print-access-token)" \
 ## 優化候選清單（2026-12-18 評估）
 
 階段 2–4 的功能見 Spec 附錄 A「交付階段」欄，不重複列。以下是全面掃描程式後找到的**額外**候選，依建議優先序。
-**2026-12-18 已完成 O1、O2、O3、O5、O10（branch `optimize/round-1`：76 測試全過＋前端 build 成功）；O4、O6–O9 待排。**
+**2026-12-18 全數完成**：第一輪 O1、O2、O3、O5、O10（branch `optimize/round-1`）；
+第二輪 O4、O6、O7、O8、O9（branch `optimize/round-2`，自 round-1 堆疊——merge round-2 即含全部）。
+驗證：pytest 91 全過、verify_kit 全綠、前端 build 成功（bundle 1,196→581KB）。
 
 | # | 項目 | 問題與證據 | 作法 | 量級 |
 | --- | --- | --- | --- | --- |
