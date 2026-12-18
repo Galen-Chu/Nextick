@@ -237,6 +237,53 @@ class TestAlertEvaluation:
         assert run.get("alerts", 0) == 0
         assert repo.load_events(TRADING_DATE) == []
 
+
+class TestVolumeSpike:
+    """FR-07：量能異常（近 20 日同時點平均，≥2 倍標記）。"""
+
+    @staticmethod
+    def _weekdays_before(anchor: str, n: int) -> list[str]:
+        d = dt.datetime.strptime(anchor, "%Y%m%d").date()
+        out = []
+        while len(out) < n:
+            d -= dt.timedelta(days=1)
+            if d.weekday() < 5:
+                out.append(d.strftime("%Y%m%d"))
+        return out
+
+    def _seed_past(self, repo, codes, days, cum_fn):
+        for d in days:
+            repo.save_snapshot(d, "1030", {"date": d, "slot": "1030",
+                                           "quotes": {c: {"cum_volume_lots": cum_fn(c)}
+                                                      for c in codes}})
+
+    def test_spike_flagged_against_baseline(self, settings, market_map):
+        repo = LocalRepo(settings.data_dir)
+        order = sorted(market_map)
+        today_v = lambda c: 1000 + order.index(c)   # FakeMisAdapter 的 v
+        days = self._weekdays_before(TRADING_DATE, 20)
+        self._seed_past(repo, market_map, days,
+                        lambda c: today_v(c) / 2.5 if c == "2330" else today_v(c))
+        run = run_snapshot(settings, adapter=make_adapter(market_map), repo=repo,
+                           now=NOW, log=lambda *_: None)
+        assert run["status"] == "ok" and run["vol_spikes"] == 1
+        base = repo.load_volume_baseline(TRADING_DATE)
+        assert base["ready"] is True and base["slot_days"]["1030"] == 20
+        q = repo.get_latest()["quotes"]
+        assert q["2330"]["vol_ratio"] == 2.5 and q["2330"]["vol_spike"] is True
+        assert q["3081"]["vol_ratio"] == 1.0 and "vol_spike" not in q["3081"]
+
+    def test_rampup_writes_not_ready_marker(self, settings, market_map):
+        repo = LocalRepo(settings.data_dir)
+        self._seed_past(repo, market_map, self._weekdays_before(TRADING_DATE, 5),
+                        lambda c: 100)
+        run = run_snapshot(settings, adapter=make_adapter(market_map), repo=repo,
+                           now=NOW, log=lambda *_: None)
+        assert run["vol_spikes"] == 0                             # 未啟用（<20 日）
+        base = repo.load_volume_baseline(TRADING_DATE)
+        assert base["ready"] is False and base["days_found"] == 5
+        assert "vol_ratio" not in repo.get_latest()["quotes"]["2330"]
+
     def test_inactive_rule_skipped(self, settings, market_map):
         repo = LocalRepo(settings.data_dir)
         repo.save_rule({"id": "r4", "code": "2330", "kind": "price_above",

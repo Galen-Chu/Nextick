@@ -120,6 +120,14 @@ class FirestoreRepo:
             .collection("slots").order_by("slot").stream()
         return [s.to_dict() or {} for s in snaps]
 
+    # --- 量能基準（FR-07；每日一份，快照第一輪計算）---
+    def save_volume_baseline(self, date: str, doc: dict) -> None:
+        self._db.collection("volume_baselines").document(date).set(doc)
+
+    def load_volume_baseline(self, date: str) -> dict | None:
+        snap = self._db.collection("volume_baselines").document(date).get()
+        return snap.to_dict() if snap.exists else None
+
     # --- 報告與基本面（階段 3，FR-12／FR-13）---
     def save_report(self, date: str, doc: dict) -> None:
         self._db.collection("reports").document(date).set(doc)

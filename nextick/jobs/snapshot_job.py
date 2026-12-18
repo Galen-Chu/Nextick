@@ -5,7 +5,10 @@
    零筆有效資料 → failed，不可當休市）
 3. 依 §4.3 計算顯示價；last_trade_price 只在 z 有值時更新、跨快照保留
 4. 計算題材強弱（等權平均），寫入 Firestore／本地
-5. 寫執行紀錄（§5.4）：任一批重試後仍失敗 → partial；任一批 403/429 → blocked、
+5. 量能異常標記（FR-07）：當時點累計量 ÷ 近 20 個交易日同時點平均，≥2 倍標
+   vol_spike（基準每日第一輪計算一次存 volume_baselines/{date}；歷史 <20 日
+   存未就緒標記；best-effort 不影響本輪狀態）
+6. 寫執行紀錄（§5.4）：任一批重試後仍失敗 → partial；任一批 403/429 → blocked、
    保留上一筆快照（規則 5）
 
 執行：python -m nextick.jobs.snapshot_job
@@ -24,6 +27,7 @@ from nextick.adapters.mis import MisAdapter
 from nextick.domain.alerts import SNAPSHOT_KINDS, evaluate_snapshot_rule, triggered_event
 from nextick.domain.pricing import carry_stale, merge_last_trade, parse_mis_item
 from nextick.domain.themes import theme_strengths
+from nextick.domain.volume import attach_volume_flags, build_baseline, collect_past_day_dates
 from nextick.settings import Settings, build_repo
 from nextick.util import date_str, in_market_hours, now_tpe, slot_str
 
@@ -166,6 +170,24 @@ def run_snapshot(settings: Settings | None = None, adapter: MisAdapter | None = 
     quotes = build_quotes(codes, items, prev_quotes, now)
     attach_themes(quotes, watchlist)
     themes = theme_strengths(quotes, watchlist)
+
+    # 量能異常（FR-07）：基準每日只算一次（第一輪），之後各輪讀同一份文件；
+    # 歷史 <20 交易日 → 存未就緒標記本日不再重試。best-effort，不影響本輪狀態。
+    vol_spikes = 0
+    try:
+        baseline = repo.load_volume_baseline(date)
+        if baseline is None and len(repo.load_day_slots(date)) <= 1:
+            past = collect_past_day_dates(repo, date)
+            day_slots = {d: repo.load_day_slots(d) for d in past}
+            baseline = build_baseline(day_slots)
+            if baseline is None:
+                baseline = {"ready": False, "days_found": len(past),
+                            "generated_at": now.isoformat()}
+            repo.save_volume_baseline(date, baseline)
+        vol_spikes = attach_volume_flags(quotes, baseline, slot)
+    except Exception as e:  # 儲存層失敗不讓快照失敗（規則 3：沒有比值就沒有）
+        run["errors"].append({"step": "volume_baseline", "error": str(e)})
+
     priced = sum(1 for q in quotes.values() if q.get("price") is not None)
     kinds: dict[str, int] = {}
     for q in quotes.values():
@@ -204,7 +226,8 @@ def run_snapshot(settings: Settings | None = None, adapter: MisAdapter | None = 
                 log(f"  ⚠ {ev['message']}")
 
     return finish(status="partial" if batch_failed else "ok", resolved=resolved,
-                  priced=priced, price_kinds=kinds, mis_blocked=0, batches=meta)
+                  priced=priced, price_kinds=kinds, mis_blocked=0, batches=meta,
+                  vol_spikes=vol_spikes)
 
 
 def exit_code(status: str) -> int:

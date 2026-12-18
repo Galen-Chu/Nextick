@@ -1,0 +1,55 @@
+"""vendor backtest 對照測試（§5.7）：與 TASK-Schedule 來源版本（fd3d233）同輸入比對。
+
+PINNED 值產生方式：以本檔的 make_bars()（固定 seed）產生日 K，同時餵給
+來源版（D:\\TASK-Schedule @ fd3d233 的 analysis.backtest_summary，輸入轉為
+{date: [o,h,l,c,v]}）與本 repo 的改寫版——兩者輸出經比對一致後存檔於此。
+改寫 vendor 需重產並記 Spec §13。
+"""
+import datetime as dt
+import random
+
+from nextick.vendor.task_schedule.backtest import backtest_summary
+
+PINNED = {
+    "all": {"mdd": -6.5, "mean": -5.45, "n": 65, "p10": -9.58, "win": 7.7},
+    "bear": {"mdd": -5.78, "mean": -4.52, "n": 38, "p10": -11.09, "win": 13.2},
+    "bull": {"mdd": -10.62, "mean": -10.41, "n": 1, "p10": -10.41, "win": 0.0},
+    "end": "20261117",
+    "horizon": 20,
+    "range": {"mdd": -7.4, "mean": -6.63, "n": 26, "p10": -8.8, "win": 0.0},
+    "start": "20260819",
+}
+
+
+def make_bars():
+    rng = random.Random(20261218)
+    sessions, px = 150, 100.0
+    dates, d = [], dt.date(2026, 12, 15)
+    while len(dates) < sessions:
+        if d.weekday() < 5:
+            dates.append(d)
+        d -= dt.timedelta(days=1)
+    dates.reverse()
+    rows = []
+    for i, day in enumerate(dates):
+        drift = 0.004 if i < 60 else (-0.005 if i < 110 else 0.0005)
+        o = px
+        px *= 1 + drift + rng.gauss(0, 0.012)
+        rows.append({"date": day.strftime("%Y%m%d"), "open": round(o, 2),
+                     "high": round(max(o, px) * 1.004, 2),
+                     "low": round(min(o, px) * 0.996, 2), "close": round(px, 2),
+                     "volume": float(1000 + (i % 9) * 137)})
+    return rows
+
+
+def test_pinned_against_source():
+    assert backtest_summary(make_bars(), horizon=20) == PINNED
+
+
+def test_insufficient_history_is_none():
+    assert backtest_summary(make_bars()[:100]) is None
+
+
+def test_horizon_reflected():
+    out = backtest_summary(make_bars(), horizon=10)
+    assert out["horizon"] == 10 and out["all"]["n"] > PINNED["all"]["n"]

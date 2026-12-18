@@ -136,3 +136,10 @@ class LocalRepo:
             except (OSError, json.JSONDecodeError):
                 continue
         return out
+
+    # --- 量能基準（FR-07；每日一份，快照第一輪計算）---
+    def save_volume_baseline(self, date: str, doc: dict) -> None:
+        self._write(f"volume_baselines/{date}.json", doc)
+
+    def load_volume_baseline(self, date: str) -> dict | None:
+        return self._read(f"volume_baselines/{date}.json", None)

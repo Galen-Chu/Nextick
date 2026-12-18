@@ -338,3 +338,21 @@ class TestPhase3Api:
         series = r.json()["series"]
         assert len(series["dates"]) == 26 and series["ma20"][-1] is not None
         assert len(series["rsi14"]) == 26
+
+    def test_backtest_endpoint(self, seeded):
+        """FR-14：回測端點——樣本足夠回統計、不足回 empty。"""
+        app, repo = seeded
+        from nextick.storage.bars import LocalBars
+        bars = LocalBars(repo.root / "bars")
+        dates = self._dates(140)
+        for i, d in enumerate(dates):
+            close = 50.0 + 0.4 * i + (2.0 if i % 3 == 0 else -0.5)
+            bars.append("2330", {"date": d, "open": close - 1, "high": close + 2,
+                                 "low": close - 2, "close": close, "volume": 1000.0 + i})
+        with TestClient(app) as c:
+            r = c.get("/api/securities/2330/backtest")
+            empty = c.get("/api/securities/3081/backtest")
+        doc = r.json()
+        assert doc["horizon"] == 20 and doc["all"]["n"] > 0
+        assert all(k in doc for k in ("bull", "range", "bear"))
+        assert empty.json().get("empty") is True

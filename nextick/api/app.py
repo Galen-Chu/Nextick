@@ -19,6 +19,7 @@ from nextick.api.auth import build_auth
 from nextick.domain.alerts import EOD_KINDS, KIND_LABELS, SNAPSHOT_KINDS
 from nextick.domain.evaluation import evaluate_predictions
 from nextick.domain.indicators import indicator_series
+from nextick.vendor.task_schedule.backtest import backtest_summary
 from nextick.settings import Settings, build_bars, build_repo
 from nextick.util import TPE, date_str, now_tpe
 
@@ -185,6 +186,18 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             if doc:  # 有文件但沒這檔
                 return {"code": code, "date": d, "ready": False}
         return {"code": code, "date": None, "ready": False}
+
+    @app.get("/api/securities/{code}/backtest", dependencies=[Depends(auth)])
+    async def securities_backtest(code: str, horizon: int = 20):
+        """指標策略歷史回測（FR-14）：六票趨勢分桶的前瞻報酬統計。
+        vendor 演算法（TASK-Schedule §5.7 複製）；日 K 自 eod 上線起累積，
+        需 ≥ MIN_SESSIONS＋horizon＋20 根，不足如實回 empty。"""
+        horizon = max(5, min(horizon, 60))
+        out = backtest_summary(app.state.bars.load(code), horizon=horizon)
+        if out is None:
+            return {"code": code, "empty": True,
+                    "reason": "日 K 樣本不足（回測需 ≥ 105 個交易日，自 eod_job 上線起累積）"}
+        return {"code": code, **out}
 
     @app.get("/api/securities/{code}/fundamentals", dependencies=[Depends(auth)])
     async def securities_fundamentals(code: str):
