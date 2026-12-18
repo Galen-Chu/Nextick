@@ -335,3 +335,41 @@ Drive 全鏈路（共用資料夾→TokenCreator→env→模型頁連結）與 G
 雙日期參數）、月份序列跨年、run_backfill 五態（ok／當日排除／中停 partial＋另一來源
 照常＋退避 20 秒／無市場別全跳過／below_trend_gate 計滿）。Settings 補
 backfill_months／backfill_pause（conftest＋test_api 三處）。
+
+## 2026-12-18（續十）　大盤與籌碼頁（branch `phase4/market`）
+
+使用者指示「先執行下一步開發」（§5.7 建議清單的大盤／籌碼）。239 測試全過、verify_kit
+全綠、前端 build 成功（MarketPage 5.6KB 獨立 chunk，首屏不變）。
+
+### 端點查證（九個，全部單次實測釘住，Spec §4.4）
+
+大盤/類股（自 TASK-Schedule `twse_history.py` 已驗證的清單）：MI_5MINS_HIST＋FMTQIK
+（加權指數月表，13 筆/月）、MI_INDEX type=IND（32 類指數）、BFIAMU（類股成交值）。
+籌碼（自 `fetchers.py`）：T86（三大法人，16,423 列；假日回「查無資料」→回看）、MI_MARGN
+（融資融券個股明細加總）、TAIFEX 期貨三大法人（外資 TX 淨 OI −101,935 口實測；
+**API 對無資料日期靜默回退——日期必取自 row 的 Date 欄**）、TAIFEX PutCallRatio
+（**日期參數被忽略、回多日降冪→取 ≤ 今日最新列**）、MI_INDEX type=ALL（5.7MB，
+只取「漲跌證券數合計」表：股票 841 漲/189 跌）。
+
+### 實作
+
+- §5.7 vendor 複製兩檔（README 已列）：`twse_history.py`（32 類股常數＋三個解析器，
+  刪去來源的檔案 I/O 與 update_* 迴圈）、`chips.py`（五個籌碼解析改成吃 payload 的
+  純函式）。fixtures＝2026-12-18 實擷（大檔修剪），PINNED 值釘住（tests/test_vendor_market.py）。
+- `jobs/market_update.py`＝eod 步驟 6（best-effort、間隔 ≥1 秒、可注入 fetch/sleeper）：
+  加權指數當月＋缺漏前月（2–4 請求）、類股當日（週末跳過、非交易日記 no_trade 只查一次）、
+  籌碼五項（T86 回看 ≤5 天）→ GCS/local `market/{taiex,sectors,chips}.json`
+  （`storage/market.py`，每日各 1 讀 1 寫；chips 各子項自帶實際資料日期）。
+- `domain/market.py`＋`/api/market`：加權指數直接餵 `daily_indicators`（與個股同一套
+  六票趨勢/MA/MACD/RSI/量比——常數一致可比較）；類股 chg1/ret5/ret20/RS20（歷史不足
+  如實 None）；籌碼外資/投信以張呈現。
+- 前端「大盤」tab（lazy chunk）：指數卡＋指標 chips＋籌碼卡（各子項標資料日期）＋
+  32 類股表（當日漲跌排序）。空狀態如實說明等待 eod。
+- eod 測試的 autouse 離線防護擴及 market 步驟。
+
+### 測試（217→239）
+
+test_vendor_market（8）：解析器 PINNED（含回看/日期過濾/空表）。test_market（12）：
+面板計算（短史無指標、lots 換入銀行家捨入、缺史 None、排序）、market_update 編排
+（全綠輪、taiex 失敗不致命、週末不打類股端點）、API 端點（seeded/空）。test_eod_job
+加 TestMarketStep（2）。
