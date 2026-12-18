@@ -39,6 +39,25 @@ curl -s -H "Authorization: Bearer $(gcloud auth print-access-token)" \
 依據：`NexTick_Spec.md`（SA v0.3 ＋關卡 1 實測的權威版本）、`evidence/gate1_results.json`、
 `tools/verify_kit.py` 本機檢查結果。假設：單一開發者＋AI 協作；台股交易日 09:00–13:30 是唯一的盤中驗證窗口。
 
+## 優化候選清單（2026-12-18 評估，未排程）
+
+階段 2–4 的功能見 Spec 附錄 A「交付階段」欄，不重複列。以下是全面掃描程式後找到的**額外**候選，依建議優先序：
+
+| # | 項目 | 問題與證據 | 作法 | 量級 |
+| --- | --- | --- | --- | --- |
+| O1 | Firestore 讀取量 | `/api/watchlist` 每分鐘重讀 `securities` 全集合＝101 次文件讀取；頁面全天開著約 17.7 萬讀/日，超過免費額度 5 萬/日（僅盤中 4.5 小時也用掉約 3.3 萬，即額度的 2/3）。`/api/system/status` 的 `list_runs(20)` 每 60 秒再 20 讀 | 服務端 securities 名稱快取（服務 `max-instances=1`，in-memory＋TTL 即可一致）；系統頁 20 筆清單改開啟該分頁時才抓（或加 `?limit=`） | 小；直接守住「每月 0 元」 |
+| O2 | 驗收檢查工具 | §9 重驗目前靠人工看網頁彙整 | `tools/acceptance.py`：Cloud Shell 執行，讀 system_runs 自動輸出兩交易日判定表（每日 ok 數、101/101、≤120 秒、403/429） | 小；重驗即用 |
+| O3 | 前端非盤中退避 | 收盤後資料不再變，仍每 60 秒打 3 個 API | 13:30 後輪詢間隔拉長（如 5 分鐘），回到盤中恢復；與 O1 相乘 | 小 |
+| O4 | 資料保留（NFR-02） | snapshots 無清理機制（約 200KB/日累積）；NFR-02 要求快照保存 1 年 | Firestore 欄位型 TTL（官方：TTL 到期刪除不計費）或 eod_job 每日清理（每日 10 筆刪除遠低於免費額度）；採用前先更新 Spec §5.3 | 中 |
+| O5 | CI | repo 無 CI，回歸靠本機自跑 | GitHub Actions：pytest＋verify_kit＋npm build（public repo 免費；private 亦在免費額度內） | 小 |
+| O6 | 登入體驗與 fail-closed | GSI ID token 1 小時效期，過期後 401 需手動重登；且 `auth_mode=google` 但未設 client ID 時 audience 未驗（`verify_oauth2_token` 傳 None） | 401 時以 `google.accounts.id.prompt()` 靜默換發；後端在 google 模式缺 client ID 直接拒絕啟動/請求 | 小 |
+| O7 | 前端 bundle 瘦身 | echarts 全量 import，單 chunk 1.2MB（gzip 396KB） | 改 `echarts/core`＋只註冊 TreemapChart／Tooltip（tree-shaking）或動態 import | 小 |
+| O8 | 快照寫入一致性 | `save_snapshot` 與 `save_latest` 分開寫，中斷可能不一致（後果輕：下一輪覆蓋） | Firestore batch 包住兩者 | 小 |
+| O9 | MIS 契約測試（地雷 1） | 格式變動是長期維運風險，現有測試用合成 payload | 以關卡 1 實擷的 msgArray 當 fixture，釘住欄位存在性與解析行為 | 小 |
+| O10 | 備份 | Firestore 無備份，誤刪無法復原 | README 補每月手動 `gcloud firestore export` 到 GCS（免費額度內） | 小 |
+
+§11 待決事項（影響階段 2 範圍，非程式）：各題材目標比重、基準模型預測是否提前到階段 2 eod_job、投入模式（全職／兼職）。
+
 ## 總結
 
 - 階段 1–3 純開發量約 **7–8 週（全職）**；兼職（每日 2–3 小時）約 **3–4 個月**。
