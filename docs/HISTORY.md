@@ -207,3 +207,54 @@
 - **FR-11（日報連結）blocked**：TASK-Schedule 日報輸出位置與存取方式未知——Spec §11 新增第 6 項待決，
   需使用者提供後實作。
 - 實機驗收項目併入 PLAN 延後清單第 6 項（BWIBBU 欄位名、Gemini 實測、指標切換顯示）。
+
+## 2026-12-18（續七）　上櫃估值＋月營收＋Drive 日報連結（branch `phase3/fundamentals`）
+
+使用者指示：繼續開發上櫃估值與月營收；FR-11 日報在使用者 Google Drive「ScheduleReport」，
+可走 Google 帳號／雲端 OAuth。189 測試全過、verify_kit 全綠、前端 build 成功。
+
+### 端點查證（先查證再實作，不猜欄位名）
+
+下載兩份官方 swagger.json（TWSE／TPEX）比對，並對四個端點各做**單次**實測 GET 釘住欄位：
+- 上市月營收 `t187ap05_L`（1,090 筆）／上櫃月營收 `mopsfin_t187ap05_O`（900 筆）：同一套
+  MOPS 中文鍵、單位新台幣千元、民國年月（11511→2026-11）。注意「公開發行」版 `t187ap05_P`
+  只有 296 筆（非上市櫃的公開發行公司），**不是**上市＋上櫃的超集——上市要用 `_L`。
+- 上櫃估值 `tpex_mainboard_peratio_analysis`（896 筆）：PriceEarningRatio/YieldRatio/
+  PriceBookRatio/DividendPerShare（每股股利）。
+- **更正一（既有 bug）**：BWIBBU_ALL 實際回應鍵為 `PEratio/DividendYield/PBratio` 且**無
+  EPS 欄**——上一輪按 swagger 文件寫的候選 `YieldRate/PER/PBR/FiscalQuarterEPS` 全落空，
+  上市估值本會全空（原列「待實機確認」的項目，這次直接抓到）。
+- **更正二（既有 bug）**：TPEX `tpex_mainboard_quotes` 成交量欄位是 `TradingShares`
+  （成交股數），`PRICE_CANDIDATES` 原列的 TradeVolume/Volume 不存在——上櫃日 K 的量
+  本會全空。已改候選首位並更新 Spec §4.4。
+
+### 實作
+
+- `twse_openapi`：VALUATION_FIELDS 改實測鍵（eps 移除）；`fetch_monthly_revenue()`＋共用
+  `revenue_rows_to_map()`（中文鍵解析、民國年月轉西元、全空列不保留——月份不算數值）。
+- `tpex_openapi`：`fetch_valuation()`（peratio）＋`fetch_monthly_revenue()`（複用 MOPS 解析）；
+  volume 候選首位改 TradingShares。
+- `domain/fundamentals.py`：`merge_fundamentals()`——四來源以代號合併、只留觀察清單、
+  None 不覆寫已有值。
+- `adapters/google_drive.py`（FR-11）：`latest_report_link()`（files.list orderBy modifiedTime
+  desc 取首筆 webViewLink；`http_get_json` 加 headers 參數）＋`default_token()`
+  （ADC→impersonated_credentials 換 drive.readonly，任何失敗回 None）。
+- eod_job：四基本面來源各自 best-effort（step 名 fundamentals_twse/tpex、revenue_twse/tpex），
+  Drive 連結 best-effort 進 `reports/{date}.daily_report`；run 摘要加 `fundamentals` 計數。
+- 前端：個股頁基本面 chips（殖利率/本益比/股價淨值比/每股股利(上櫃)/月營收億元＋年增%）；
+  模型頁摘要下日報連結（有→連結＋修改時間；無→如實標原因）。
+
+### 測試（173→189）
+
+- 新 `tests/test_google_drive.py`（7）：link 解析/空夾/無 token 不發請求/HttpError 傳播；
+  token 的 impersonation 與無 ADC 路徑（patch 真實 google-auth 模組屬性）。
+- adapter 測試改用實測鍵名 fixture；eod_job 加四來源合併、單源失敗不致命、Drive 成功/
+  失敗/未設定三態；**autouse fixture 把基本面四 fetcher 預設換空 map**——此前
+  TestPhase3Steps 未注入 valuation_fetch，單元測試其實悄悄連了真實 OpenAPI（best-effort
+  吞掉錯誤所以沒紅），一併杜絕。
+- Settings/conftest 補 drive_folder_id、drive_impersonate。
+
+### 待實機
+
+Drive 全鏈路（共用資料夾→TokenCreator→env→模型頁連結）與 Gemini 首跑，併入 PLAN 延後
+清單第 6 項；README 已寫完整設定步驟（三步）。EPS／除息日無免費來源欄位，如實不顯示。

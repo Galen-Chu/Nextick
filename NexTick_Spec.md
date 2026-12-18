@@ -114,10 +114,24 @@ NexTick 是**獨立專案**（repo：[Galen-Chu/Nextick](https://github.com/Gale
 | --- | --- | --- |
 | 證交所 OpenAPI | `https://openapi.twse.com.tw/v1/exchangeReport/STOCK_DAY_ALL`（實測 1,396 筆） | 上市每日收盤、代號核對 |
 | 櫃買 OpenAPI | `https://www.tpex.org.tw/openapi/v1/tpex_mainboard_quotes`（實測 1,023 筆） | 上櫃每日收盤、代號核對 |
-| 證交所 OpenAPI 其他 | 見 `https://openapi.twse.com.tw/v1/swagger.json`（股利、月營收、公司資料等） | 基本面（階段 3） |
+| 證交所 OpenAPI | `…/v1/exchangeReport/BWIBBU_ALL`（2026-12-18 實測 1,087 筆） | 上市估值（FR-13） |
+| 櫃買 OpenAPI | `…/openapi/v1/tpex_mainboard_peratio_analysis`（2026-12-18 實測 896 筆） | 上櫃估值（FR-13） |
+| 證交所 OpenAPI | `…/v1/opendata/t187ap05_L`（2026-12-18 實測 1,090 筆；MOPS 表） | 上市公司月營收（FR-13） |
+| 櫃買 OpenAPI | `…/openapi/v1/mopsfin_t187ap05_O`（2026-12-18 實測 900 筆；同 MOPS 欄位） | 上櫃公司月營收（FR-13） |
+| Google Drive API v3 | `GET https://www.googleapis.com/drive/v3/files`（資料夾最近檔案；OAuth 見 §5.4 步驟 5） | TASK-Schedule 日報連結（FR-11） |
 | TASK-Schedule 可引用的實作 | `core/data/twse_history.py`（大盤、32 類股、龍頭股）、`core/data/fetchers.py`（融資融券、三大法人、期貨未平倉、市場廣度） | 大盤與籌碼面板（依 §5.7 複製後改寫） |
 
 上市代號欄位為 `Code`，上櫃為 `SecuritiesCompanyCode`（參考實作 `check_eod` 已處理）。
+
+**欄位名（2026-12-18 以官方 swagger＋單次實測 GET 釘住）**：
+- `BWIBBU_ALL` 實際回應鍵為 `Code/Name/PEratio/DividendYield/PBratio`（**無 EPS 欄**；
+  swagger 文件上的 `YieldRate/PER/PBR` 與實際回應不一致——以實測為準，adapter 留候選輪詢後備）。
+- `tpex_mainboard_quotes` 成交量＝`TradingShares`（成交股數；無 `TradeVolume` 鍵），
+  其餘價欄 `Open/High/Low/Close`。
+- `tpex_mainboard_peratio_analysis` 鍵為 `SecuritiesCompanyCode/PriceEarningRatio/
+  YieldRatio/PriceBookRatio/DividendPerShare`（與 swagger 一致）。
+- 月營收兩表（上市/上櫃）同一套中文鍵：`公司代號/資料年月（民國）/營業收入-當月營收/
+  營業收入-去年同月增減(%)/累計營業收入-前期比較增減(%)`，金額單位新台幣千元。
 
 ### 4.5 不使用的來源
 
@@ -225,8 +239,13 @@ Nextick/
    上線初期 `direction` 為 null（不捏造）；滾動評估面板與 Gemini 題材摘要（缺 key 退回樣板）屬階段 3。
 5. 題材摘要寫 `reports/{YYYYMMDD}`（FR-12：以官方收盤重算的題材強弱為本；Gemini 優先、
    缺 key／任何失敗退確定性樣板——金鑰只從環境變數 `NEXTICK_GEMINI_KEY`／`NEXTICK_GEMINI_MODEL`，
-   規則 6）；上市估值寫 `fundamentals/{YYYYMMDD}`（FR-13：殖利率／PER／PBR／EPS，來源
-   `BWIBBU_ALL`，欄位輪詢待實機確認；best-effort，失敗不影響本輪狀態；上櫃估值來源待補）。
+   規則 6）。同文件附 TASK-Schedule 日報連結 `daily_report: {name, url, modified}`（FR-11：
+   設 `NEXTICK_DRIVE_FOLDER_ID` 時以 Drive API v3 取資料夾內最近修改檔案的 `webViewLink`；
+   驗證走服務帳戶 impersonation 換 `drive.readonly`——使用者先把 ScheduleReport 資料夾共用給
+   eod 服務帳戶並授予 `roles/iam.serviceAccountTokenCreator`，見 README；未設定／失敗只記錄、
+   不加連結，絕不失敗本輪）。基本面寫 `fundamentals/{YYYYMMDD}`（FR-13：四來源
+   上市估值 `BWIBBU_ALL`＋上櫃估值 `peratio`＋上市月營收 `t187ap05_L`＋上櫃月營收
+   `t187ap05_O`，各自 best-effort、單一來源失敗只記錄；EPS／除息日無對應欄，如實不顯示）。
 
 ### 5.5 API（FastAPI）
 
@@ -239,7 +258,7 @@ Nextick/
 | `GET/POST/PUT/DELETE /api/alerts/rules` | 警示規則 |
 | `GET /api/alerts/events?since=` | 觸發紀錄（前端輪詢後發瀏覽器通知） |
 | `GET /api/predictions/latest`、`GET /api/evaluation` | FR-09／10（已上線；關卡 3：未顯著優於基準前，預測只出現在評估頁） |
-| `GET /api/reports/latest`、`GET /api/securities/{code}/fundamentals` | FR-12 每日摘要／FR-13 上市估值 |
+| `GET /api/reports/latest`、`GET /api/securities/{code}/fundamentals` | FR-12 每日摘要（含 FR-11 日報連結）／FR-13 基本面（估值＋月營收） |
 | `GET /api/system/status` | 最近幾次 Job 狀態 |
 
 **登入**：Google 登入（Google Identity Services ID token），後端驗證 email 在允許清單（環境變數）。
@@ -250,12 +269,16 @@ Nextick/
 2. **觀察清單**：表格（代號、名稱、顯示價＋價格類型標籤、漲跌幅、累計量、資料時間），可依題材篩選與排序。
 3. **個股頁**：30 分 K＋日 K（lightweight-charts，Apache-2.0 出處標示於頁尾）、MA／KD／MACD／RSI、基本面（階段 3）。
    **詮釋（2026-12-18 實作）**：30 分圖以快照顯示價連線＋量差長條呈現（MIS 無每 30 分真實 OHLC，
-   不畫 K 棒以免誤導——規則 3／4）；日 K 為官方 OHLCV candles；指標為最近盤後讀數。
+   不畫 K 棒以免誤導——規則 3／4）；日 K 為官方 OHLCV candles＋可切換 MA5/20/60 疊圖與
+   RSI14／KD 子圖（FR-06）；指標為最近盤後讀數。基本面 chips：殖利率／本益比／股價淨值比／
+   每股股利（上櫃來源）／月營收（億元＋年增%，MOPS 千元換算）；EPS 與除息日無來源欄位，
+   如實不顯示（規則 3）。
 4. **警示**：規則管理（價格、漲跌幅、RSI、KD 交叉）；開啟頁面時每 60 秒輪詢，觸發時跳瀏覽器通知。
    **實作註記**：同一規則同日僅首次觸發（去重）；延遲（stale）／待補資料不觸發；價格與漲跌幅在
    snapshot 盤中評估、RSI／KD 交叉在 eod 盤後評估。
 5. **模型評估**（2026-12-18 上線）：命中率（整體／近 20／近 60）、與「明天同今天方向」「永遠猜上漲」
-   兩基準比較、各代號命中率表、每日題材摘要；未達門檻（樣本 ≥20 且 ≥ 基準最大值＋5pp）時標「未顯著
+   兩基準比較、各代號命中率表、每日題材摘要、TASK-Schedule 日報連結（`daily_report` 有值時顯示，
+   無值如實標未取得原因）；未達門檻（樣本 ≥20 且 ≥ 基準最大值＋5pp）時標「未顯著
    優於基準」，預測只在本頁顯示、不上主畫面（關卡 3）。
 6. **系統狀態**：最近 Job、成功檔數、price_kind 分布、被擋次數、資料延遲。
 
@@ -357,8 +380,8 @@ TASK-Schedule 同樣是 MIT 授權、同一作者，可以引用其程式碼，�
 範圍：基準模型預測、walk-forward 評估面板、基本面（股利、月營收）、連結 TASK-Schedule 台股日報、Gemini 題材摘要。
 **關卡 3**：模型命中率未顯著優於基準時，預測只出現在評估頁，不上主畫面。
 2026-12-18 進度：FR-09／10（預測查詢與評估面板，含關卡 3 門檻實作）、FR-12（Gemini／樣板摘要）、
-FR-13（上市估值，上櫃待補）已實作，離線測試全過；FR-11 日報連結待使用者提供輸出位置（§11-6）；
-基本面「月營收」欄位尚未含（BWIBBU 無營收，另需 OpenAPI 端點，待實機評估）。
+FR-13（上市＋上櫃估值、月營收——EPS／除息日無來源欄，如實不顯示）、FR-11（Drive 日報連結，
+2026-12-18 下午使用者提供位置後實作）全數完成，189 離線測試全過；實機驗收項目見 `docs/PLAN.md`。
 
 ### 階段 4：優化（持續）
 策略回測、效能調校、量能異常（累積 20 天後啟用）。
@@ -387,8 +410,10 @@ FR-13（上市估值，上櫃待補）已實作，離線測試全過；FR-11 日
 3. 各題材目標比重（`config/watchlist.json` 只有核心 80–90%、衛星 10–20% 的總原則）——未決。
 4. NexTick 名稱在 GitHub、npm、PyPI 的可用性與商標查核（若要發佈套件才需要）——暫不需要。
 5. ~~基準模型預測是否提前到階段 2 eod_job~~（2026-12-18 裁決：提前，見 §6）。
-6. **FR-11 日報連結**：TASK-Schedule 台股趨勢日報的輸出位置與存取方式（GCS bucket／物件路徑或
-   公開 URL；兩專案不共用執行環境，需可讀取的具體位置）——2026-12-18 新增，實作前需使用者提供。
+6. ~~**FR-11 日報連結**：TASK-Schedule 台股趨勢日報的輸出位置與存取方式~~
+   （2026-12-18 使用者答覆：日報在使用者 Google Drive 的「ScheduleReport」資料夾，
+   可走 Google 帳號／雲端 OAuth 串接——採**服務帳戶共用＋impersonation**實作，見 §5.4 步驟 5
+   與 README 設定說明；使用者操作：共用資料夾給 SA email、授予 TokenCreator、設環境變數）。
 
 ---
 
@@ -424,6 +449,7 @@ FR-13（上市估值，上櫃待補）已實作，離線測試全過；FR-11 日
 | 2026-12-18 | 階段 2 第二塊：指標與基準預測 | vendor 複製 TASK-Schedule `indicators.py`（來源 `fd3d233`，§5.7 檔頭註明＋README 清單）；新增 RSI(14)（Wilder）；`daily_indicators()` 寫 `indicators/{date}`、`baseline_predict()`（六票趨勢×KD 時機，<65 日 direction=null 不捏造）寫 `predictions/{date}`；eod_job §5.4 步驟 3–4 全數完成。指標與來源一致性以來源版本輸出釘住的對照測試覆蓋（離線）。125 測試全過 |
 | 2026-12-18 | 階段 2 第三塊：警示與個股頁 | 警示系統（FR-08）：8 種規則（價格/漲跌幅盤中、RSI/KD 交叉盤後）、同規則同日去重、stale 不觸發、CRUD API＋事件查詢；前端警示頁（60 秒輪詢＋瀏覽器通知，首載不回放）。個股頁（FR-02/03/06）：30 分圖＝快照顯示價連線（MIS 無真實 30 分 OHLC，詮釋記於 §5.6）、日 K＝官方 candles、五檔最佳買賣、指標讀數；lightweight-charts 4.2.3（Apache-2.0，出處標示）。熱力圖 tooltip 補題材成交量（FR-05 完整版）。§5.5 階段 2 端點全數上線。149 測試全過；FR-06「參數可調」暫以固定讀數呈現，調整 UI 待驗收回饋 |
 | 2026-12-18 | 階段 2 邊角＋階段 3 | 邊角：FR-06 完成——個股頁 MA5/20/60 疊圖切換、RSI14/KD 子圖切換（indicators?series=1）。階段 3（branch `phase3/model`）：FR-09/10 預測查詢與評估面板（雙基準比較、近 20/60 命中率、關卡 3 門檻＝樣本 ≥20 且 ≥基準+5pp，§6 已記定義；bars 10 分鐘快取）；FR-12 題材摘要（官方價重算強弱→Gemini REST，缺 key/失敗退確定性樣板，key 只走環境變數）；FR-13 上市估值（BWIBBU_ALL 欄位輪詢待實機；上櫃待補；月營收未含）。FR-11 日報連結待使用者提供輸出位置（§11-6）。173 測試全過 |
+| 2026-12-18 | 階段 3 收尾：上櫃估值＋月營收＋日報連結（branch `phase3/fundamentals`） | FR-13 補齊：上櫃估值（TPEX peratio）、月營收（上市 t187ap05_L／上櫃 mopsfin_t187ap05_O，四來源各自 best-effort 合併，單位千元→前端億元）；FR-11 實作（§11-6 使用者答覆 Drive「ScheduleReport」）：Drive API v3 取資料夾最近檔案連結進 `reports/{date}.daily_report`，服務帳戶 impersonation 換 drive.readonly，失敗只記錄。**欄位名以官方 swagger＋單次實測 GET 釘住（§4.4）**，並據此更正兩處：BWIBBU_ALL 實際鍵為 PEratio/DividendYield/PBratio 且無 EPS（原輪詢候選全落空——上市估值本會全空）；TPEX 成交量＝TradingShares（原 TradeVolume 候選不存在——上櫃日 K 量本會全空）。eod 測試加 autouse fixture 杜絕基本面來源的意外連網。189 測試全過 |
 
 ---
 
@@ -445,7 +471,7 @@ FR-13（上市估值，上櫃待補）已實作，離線測試全過；FR-11 日
 | FR-10 | 模型 | 評估面板：命中率、與基準比較、預測與實際對照圖 | P1 | 3（近 60 日命中率需預測史累積） |
 | FR-11 | 報告 | 連結 TASK-Schedule 產出的台股趨勢日報（讀取其輸出位置，兩專案不共用執行環境），可依日期查詢 | P2 | 3 |
 | FR-12 | 報告 | 每日盤後自動產生題材摘要（Gemini，缺 key 退回樣板） | P2 | 3 |
-| FR-13 | 基本面 | 個股頁顯示月營收、EPS、殖利率、除息日 | P1 | 3 |
+| FR-13 | 基本面 | 個股頁顯示月營收、殖利率／本益比／股價淨值比／每股股利（EPS 與除息日無免費來源欄位，如實不顯示） | P1 | 3 |
 | FR-14 | 回測 | 指標策略歷史回測 | P2 | 4 |
 | FR-15 | 系統 | 資料源狀態、最後更新時間、被擋次數、price_kind 分布 | P0 | 1 |
 

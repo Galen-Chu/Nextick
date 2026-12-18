@@ -8,8 +8,8 @@
 ## 狀態
 
 階段 1（MVP）已上線 GCP；階段 2（盤後 eod_job、日線指標＋RSI、基準模型預測、警示系統、個股頁）
-與階段 3（模型評估面板、題材摘要、基本面估值、指標切換）開發完成、離線測試全過，
-實機驗收延後集中補（清單見 `docs/PLAN.md`）。
+與階段 3（模型評估面板、題材摘要、基本面估值＋月營收、TASK-Schedule 日報連結、指標切換）
+開發完成、離線測試全過，實機驗收延後集中補（清單見 `docs/PLAN.md`）。
 
 ## 文件
 
@@ -42,7 +42,8 @@ npm install && npm run build      # 建置前端；npm run dev 可代理 /api �
 
 環境變數：`NEXTICK_STORAGE`（local/firestore）、`NEXTICK_AUTH_MODE`（none/google）、
 `NEXTICK_ALLOWED_EMAILS`、`NEXTICK_GCP_PROJECT`、`NEXTICK_DATA_DIR`（預設 `data/`）、
-`NEXTICK_GEMINI_KEY`／`NEXTICK_GEMINI_MODEL`（選配：題材摘要用，見下方「Gemini 題材摘要」）。
+`NEXTICK_GEMINI_KEY`／`NEXTICK_GEMINI_MODEL`（選配：題材摘要，見「Gemini 題材摘要」）、
+`NEXTICK_DRIVE_FOLDER_ID`／`NEXTICK_DRIVE_IMPERSONATE`（選配：日報連結，見「TASK-Schedule 日報連結」）。
 
 ## 部署（Cloud Shell）
 
@@ -114,6 +115,33 @@ gcloud run jobs update nextick-eod --region $REGION \
 
 > `deploy_jobs.sh` 以 `--set-env-vars` 整組設定——之後重跑部署腳本會清掉手動設的 key，
 > 需再執行上面指令補回（或把 key 加進腳本的 `COMMON_ENV`）。
+
+### TASK-Schedule 日報連結（選配，FR-11）
+
+TASK-Schedule 的台股趨勢日報產出在使用者 Google Drive 的「ScheduleReport」資料夾。
+eod_job 每日以 Drive API 取**資料夾內最近修改檔案**的名稱與連結，放進模型頁的摘要區
+（不下載內容，只給連結）。串接走**服務帳戶 OAuth**（免費、無互動式同意）：
+
+1. **共用資料夾**：在 Google Drive 把 ScheduleReport 資料夾「共用」給 eod Job 的服務帳戶
+   （檢視者）。帳號格式：`<PROJECT_NUMBER>-compute@developer.gserviceaccount.com`
+   （`gcloud projects describe $PROJECT --format='value(projectNumber)'` 查）。
+2. **允許 impersonation**（Cloud Run 的 token 固定 cloud-platform 範圍，需借道換 drive.readonly）：
+
+   ```bash
+   SA=<PROJECT_NUMBER>-compute@developer.gserviceaccount.com
+   gcloud iam service-accounts add-iam-policy-binding $SA \
+     --member="serviceAccount:$SA" --role="roles/iam.serviceAccountTokenCreator" --project $PROJECT
+   ```
+
+3. **設定環境變數**（資料夾 ID＝開啟資料夾時網址 `/folders/` 後那段；SA 同上）：
+
+   ```bash
+   gcloud run jobs update nextick-eod --region $REGION \
+     --update-env-vars NEXTICK_DRIVE_FOLDER_ID=<FOLDER_ID>,NEXTICK_DRIVE_IMPERSONATE=$SA
+   ```
+
+未設定或任何步驟失敗 → 模型頁如實顯示「未取得」，不影響 eod 執行。
+與 Gemini key 同：`deploy_jobs.sh` 重跑會清掉手動設的變數，需重設（或加進腳本 `COMMON_ENV`）。
 
 ### 部署後確認
 
