@@ -63,6 +63,9 @@ export default function App() {
     const on401 = () => {
       setNeedLogin(true);
       clearToken();
+      // O6：ID token（1 小時效期）過期時嘗試以 One Tap 靜默換發——
+      // 有 Google 工作階段時免手動再登入；換發成功走既有的 callback → refreshCore。
+      try { window.google?.accounts.id.prompt(); } catch { /* GSI 未載入 */ }
     };
     window.addEventListener(unauthorizedEvent, on401);
     return () => window.removeEventListener(unauthorizedEvent, on401);
