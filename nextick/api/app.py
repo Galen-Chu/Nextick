@@ -17,6 +17,8 @@ from fastapi import Body, Depends, FastAPI, HTTPException
 from nextick import __version__
 from nextick.api.auth import build_auth
 from nextick.domain.alerts import EOD_KINDS, KIND_LABELS, SNAPSHOT_KINDS
+from nextick.domain.evaluation import evaluate_predictions
+from nextick.domain.indicators import indicator_series
 from nextick.settings import Settings, build_bars, build_repo
 from nextick.util import TPE, date_str, now_tpe
 
@@ -48,6 +50,24 @@ class SecuritiesNameCache:
         return self._names
 
 
+class BarsHistoryCache:
+    """全部代號的日 K 快取（FR-10 評估用）：評估請求原本每次重讀 101 個
+    bars 物件（GCS/local），改 10 分鐘 TTL 重載一次。"""
+
+    def __init__(self, bars_store, ttl: float = 600.0, clock=time.monotonic):
+        self._bars = bars_store
+        self._ttl = ttl
+        self._clock = clock
+        self._cache: dict[str, list[dict]] | None = None
+        self._at = 0.0
+
+    def all_bars(self, codes: list[str]) -> dict[str, list[dict]]:
+        if self._cache is None or self._clock() - self._at > self._ttl:
+            self._cache = {c: self._bars.load(c) for c in codes}
+            self._at = self._clock()
+        return self._cache
+
+
 class SPAStaticFiles:
     """給 Starlette StaticFiles 加 SPA fallback（非 /api 路徑 404 → index.html）。"""
 
@@ -75,6 +95,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.repo = build_repo(settings)
     app.state.bars = build_bars(settings)
     app.state.names_cache = SecuritiesNameCache(app.state.repo)
+    app.state.bars_cache = BarsHistoryCache(app.state.bars)
     auth = build_auth(settings)
 
     @app.get("/api/health")
@@ -148,17 +169,34 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         return {"code": code, "interval": "30m", "points": points}
 
     @app.get("/api/securities/{code}/indicators", dependencies=[Depends(auth)])
-    async def securities_indicators(code: str):
-        """最近一份日線指標（指標自 eod_job 上線起才有；往前找 10 天）。"""
+    async def securities_indicators(code: str, series: int = 0):
+        """最近一份日線指標（指標自 eod_job 上線起才有；往前找 10 天）。
+        series=1 附整段序列（FR-06：個股頁疊圖/切換）。"""
         today = now_tpe().date()
         for back in range(10):
             d = date_str(dt.datetime.combine(today - dt.timedelta(days=back), dt.time(), TPE))
             doc = app.state.repo.load_indicators(d)
             if doc and code in doc.get("codes", {}):
-                return {"code": code, "date": d, **doc["codes"][code]}
+                out = {"code": code, "date": d, **doc["codes"][code]}
+                if series:
+                    out["series"] = indicator_series(
+                        app.state.bars.load(code, limit=365))
+                return out
             if doc:  # 有文件但沒這檔
                 return {"code": code, "date": d, "ready": False}
         return {"code": code, "date": None, "ready": False}
+
+    @app.get("/api/securities/{code}/fundamentals", dependencies=[Depends(auth)])
+    async def securities_fundamentals(code: str):
+        """最近一份上市估值（FR-13：殖利率／PER／PBR／EPS；上櫃待補）。"""
+        today = now_tpe().date()
+        for back in range(10):
+            d = date_str(dt.datetime.combine(today - dt.timedelta(days=back), dt.time(), TPE))
+            doc = app.state.repo.load_fundamentals(d)
+            if doc:
+                return {"code": code, "date": d,
+                        **(doc.get("codes", {}).get(code) or {})}
+        return {"code": code, "date": None}
 
     # ---- 階段 2：警示（FR-08）----
 
@@ -216,6 +254,43 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         if since:
             out = [e for e in out if (e.get("ts") or "") > since]
         return {"events": out}
+
+    # ---- 階段 3：模型與報告（FR-09／10／12）----
+
+    @app.get("/api/predictions/latest", dependencies=[Depends(auth)])
+    async def predictions_latest():
+        for back in range(10):
+            d = date_str(dt.datetime.combine(
+                now_tpe().date() - dt.timedelta(days=back), dt.time(), TPE))
+            doc = app.state.repo.load_predictions(d)
+            if doc:
+                return doc
+        return {"empty": True, "reason": "尚無預測（等待 eod_job 累積）"}
+
+    @app.get("/api/evaluation", dependencies=[Depends(auth)])
+    async def evaluation(days: int = 90):
+        """FR-10：命中率（近 20／60）、與兩基準比較、關卡 3 判定。"""
+        days = max(1, min(days, 365))
+        today = now_tpe().date()
+        preds = {}
+        for back in range(days):
+            d = date_str(dt.datetime.combine(today - dt.timedelta(days=back), dt.time(), TPE))
+            doc = app.state.repo.load_predictions(d)
+            if doc:
+                preds[d] = doc
+        codes = _load_watchlist(settings)["unique_codes"]
+        bars_by_code = app.state.bars_cache.all_bars(codes)
+        return evaluate_predictions(preds, bars_by_code)
+
+    @app.get("/api/reports/latest", dependencies=[Depends(auth)])
+    async def reports_latest():
+        for back in range(10):
+            d = date_str(dt.datetime.combine(
+                now_tpe().date() - dt.timedelta(days=back), dt.time(), TPE))
+            doc = app.state.repo.load_report(d)
+            if doc:
+                return doc
+        return {"empty": True, "reason": "尚無摘要（等待 eod_job）"}
 
     dist = ROOT / "frontend" / "dist"
     if dist.is_dir():

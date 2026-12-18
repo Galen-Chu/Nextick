@@ -40,7 +40,7 @@ class TestApi:
                            auth_mode="google", allowed_emails=("a@b.c",),
                            google_client_id="xxx.apps.googleusercontent.com",
                            mis_batch=40, mis_pause=1.0, mis_timeout=30, mis_retries=1,
-                           gcs_bucket="")
+                           gcs_bucket="", gemini_key="", gemini_model="gemini-2.5-flash")
         app = create_app(s)
         with TestClient(app) as c:
             r = c.get("/api/config")
@@ -148,7 +148,7 @@ class TestAuthGate:
                            auth_mode="google", allowed_emails=("a@b.c",),
                            google_client_id="xxx.apps.googleusercontent.com",
                            mis_batch=40, mis_pause=1.0,
-                           mis_timeout=30, mis_retries=1, gcs_bucket="")
+                           mis_timeout=30, mis_retries=1, gcs_bucket="", gemini_key="", gemini_model="gemini-2.5-flash")
         app = create_app(s)
         with TestClient(app) as c:
             assert c.get("/api/latest").status_code == 401
@@ -160,7 +160,7 @@ class TestAuthGate:
                            watchlist_path=settings.watchlist_path, gcp_project="",
                            auth_mode="google", allowed_emails=("a@b.c",),
                            google_client_id="", mis_batch=40, mis_pause=1.0,
-                           mis_timeout=30, mis_retries=1, gcs_bucket="")
+                           mis_timeout=30, mis_retries=1, gcs_bucket="", gemini_key="", gemini_model="gemini-2.5-flash")
         app = create_app(s)
         with TestClient(app) as c:
             r = c.get("/api/latest")
@@ -259,3 +259,75 @@ class TestPhase2Api:
             r2 = c.get("/api/alerts/events",
                        params={"since": "2026-12-18T10:30:00+08:00"})
             assert [e["message"] for e in r2.json()["events"]] == ["m2"]
+
+
+class TestPhase3Api:
+    """階段 3：predictions／evaluation／reports／fundamentals（FR-09/10/12/13）。"""
+
+    def _dates(self, back):
+        import datetime as dt
+        from nextick.util import TPE, date_str, now_tpe
+        d = lambda b: date_str(dt.datetime.combine(
+            now_tpe().date() - dt.timedelta(days=b), dt.time(), TPE))
+        return [d(b) for b in range(back, -1, -1)]  # 舊→新
+
+    def test_predictions_latest_empty(self, seeded):
+        app, _ = seeded
+        with TestClient(app) as c:
+            r = c.get("/api/predictions/latest")
+        assert r.status_code == 200 and r.json().get("empty") is True
+
+    def test_evaluation_counts_next_day(self, seeded):
+        app, repo = seeded
+        from nextick.storage.bars import LocalBars
+        d2, d1, d0 = self._dates(2)
+        bars = LocalBars(repo.root / "bars")
+        for d, close in ((d2, 9.0), (d1, 10.0), (d0, 11.0)):
+            bars.append("2330", {"date": d, "open": close, "high": close, "low": close,
+                                 "close": close, "volume": 1})
+        repo.save_predictions(d2, {"date": d2, "model": "baseline_v1",
+                                   "predictions": {"2330": {"direction": "up"}}})
+        with TestClient(app) as c:
+            latest = c.get("/api/predictions/latest").json()
+            ev = c.get("/api/evaluation").json()
+        assert latest["predictions"]["2330"]["direction"] == "up"
+        assert ev["n"] == 1 and ev["hit_rate"] == 1.0  # 9→10 漲、預測 up
+        assert ev["model"] == "baseline_v1"
+
+    def test_reports_latest(self, seeded):
+        app, repo = seeded
+        from nextick.util import date_str, now_tpe
+        repo.save_report(date_str(now_tpe()),
+                         {"date": date_str(now_tpe()), "model": "template",
+                          "summary": "20261218 盤後：測試。"})
+        with TestClient(app) as c:
+            r = c.get("/api/reports/latest")
+        assert "盤後" in r.json()["summary"] and r.json()["model"] == "template"
+
+    def test_fundamentals_endpoint(self, seeded):
+        app, repo = seeded
+        from nextick.util import date_str, now_tpe
+        repo.save_fundamentals(date_str(now_tpe()), {
+            "date": date_str(now_tpe()),
+            "codes": {"2330": {"yield_rate": 1.85, "per": 28.3, "pbr": 6.12, "eps": 9.58}}})
+        with TestClient(app) as c:
+            r = c.get("/api/securities/2330/fundamentals")
+        assert r.json()["yield_rate"] == 1.85
+        r2 = c.get("/api/securities/3081/fundamentals")  # 沒資料的代號
+        assert r2.json().get("yield_rate") is None
+
+    def test_indicators_with_series(self, seeded):
+        app, repo = seeded
+        from nextick.storage.bars import LocalBars
+        bars = LocalBars(repo.root / "bars")
+        for i, (d, close) in enumerate(zip(self._dates(25), range(10, 36))):
+            bars.append("2330", {"date": d, "open": close, "high": close + 1,
+                                 "low": close - 1, "close": float(close), "volume": 100})
+        repo.save_indicators(self._dates(25)[-1],
+                             {"date": self._dates(25)[-1],
+                              "codes": {"2330": {"ready": True, "rsi14": 50.0}}})
+        with TestClient(app) as c:
+            r = c.get("/api/securities/2330/indicators?series=1")
+        series = r.json()["series"]
+        assert len(series["dates"]) == 26 and series["ma20"][-1] is not None
+        assert len(series["rsi14"]) == 26

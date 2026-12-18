@@ -119,3 +119,18 @@ class FirestoreRepo:
         snaps = self._db.collection("snapshots").document(date) \
             .collection("slots").order_by("slot").stream()
         return [s.to_dict() or {} for s in snaps]
+
+    # --- 報告與基本面（階段 3，FR-12／FR-13）---
+    def save_report(self, date: str, doc: dict) -> None:
+        self._db.collection("reports").document(date).set(doc)
+
+    def load_report(self, date: str) -> dict | None:
+        snap = self._db.collection("reports").document(date).get()
+        return snap.to_dict() if snap.exists else None
+
+    def save_fundamentals(self, date: str, doc: dict) -> None:
+        self._db.collection("fundamentals").document(date).set(doc)
+
+    def load_fundamentals(self, date: str) -> dict | None:
+        snap = self._db.collection("fundamentals").document(date).get()
+        return snap.to_dict() if snap.exists else None

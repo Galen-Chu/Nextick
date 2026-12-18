@@ -22,7 +22,8 @@ def settings(tmp_path) -> Settings:
         storage_mode="local", data_dir=tmp_path / "data",
         watchlist_path=WATCHLIST_PATH, gcp_project="",
         auth_mode="none", allowed_emails=(), google_client_id="",
-        mis_batch=40, mis_pause=1.0, mis_timeout=30, mis_retries=1, gcs_bucket="")
+        mis_batch=40, mis_pause=1.0, mis_timeout=30, mis_retries=1, gcs_bucket="",
+        gemini_key="", gemini_model="gemini-2.5-flash")
 
 
 @pytest.fixture()

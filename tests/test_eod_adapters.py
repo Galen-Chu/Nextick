@@ -53,6 +53,28 @@ class TestTpexOpenapi:
         assert out["8033"]["close"] is None
 
 
+BWIBBU_ROWS = [
+    {"Code": "2330", "Name": "台積電", "YieldRate": "1.85", "PER": "28.30",
+     "PBR": "6.12", "FiscalQuarterEPS": "9.58"},
+    {"Code": "0056", "Name": "元大高股息", "YieldRate": "4.20", "PER": "-",
+     "PBR": "1.05", "FiscalQuarterEPS": "-"},
+    {"Code": "1605", "Name": "華新", "YieldRate": "3.10", "PER": "12.50",
+     "PBR": "1.10", "FiscalQuarterEPS": "0.45"},
+]
+
+
+class TestValuation:
+    def test_parse(self):
+        out = twse_openapi.fetch_valuation(fetch=lambda url: (BWIBBU_ROWS, 0.1))
+        assert out["2330"] == {"yield_rate": 1.85, "per": 28.3, "pbr": 6.12, "eps": 9.58}
+        assert out["0056"]["per"] is None          # "-" → None
+        assert out["0056"]["yield_rate"] == 4.2
+
+    def test_all_missing_row_skipped(self):
+        rows = [{"Code": "9999", "YieldRate": "-", "PER": "-", "PBR": "-", "EPS": "-"}]
+        assert twse_openapi.fetch_valuation(fetch=lambda url: (rows, 0.1)) == {}
+
+
 class TestBars:
     def test_merge_insert_overwrite_sorted(self):
         b = merge_bar([{"date": "20261214", "close": 1}], {"date": "20261215", "close": 2})

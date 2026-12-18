@@ -212,3 +212,54 @@ class TestIndicatorsAndPredictions:
         run2 = run_eod(**kw)  # 同日重跑 → 去重
         assert run2.get("alerts", 0) == 0
         assert len(traded.load_events(TRADING_DATE)) == 1
+
+
+class TestPhase3Steps:
+    """FR-12 題材摘要與 FR-13 基本面（best-effort）。"""
+
+    def base_kw(self, settings, market_map, traded, bars):
+        twse, tpex = split_by_market(bar_map(market_map), market_map)
+        return dict(settings=settings, twse_fetch=lambda: twse, tpex_fetch=lambda: tpex,
+                    repo=traded, bars=bars, now=EOD_NOW, log=lambda *_: None)
+
+    def test_report_with_gemini(self, settings, market_map, traded):
+        bars = LocalBars(settings.data_dir / "bars")
+        kw = self.base_kw(settings, market_map, traded, bars)
+        run = run_eod(gemini_fn=lambda themes, date: "AI 供應鏈最強。", **kw)
+        assert run["report"] == "gemini" and run["status"] == "ok"
+        doc = traded.load_report(TRADING_DATE)
+        assert doc["model"] == "gemini" and doc["summary"] == "AI 供應鏈最強。"
+
+    def test_report_gemini_failure_falls_back(self, settings, market_map, traded):
+        bars = LocalBars(settings.data_dir / "bars")
+        kw = self.base_kw(settings, market_map, traded, bars)
+
+        def broken(themes, date):
+            raise RuntimeError("quota")
+        run = run_eod(gemini_fn=broken, **kw)
+        assert run["report"] == "template" and run["status"] == "ok"  # 退樣板不失敗
+        assert any(e.get("step") == "report" for e in run["errors"])
+        assert TRADING_DATE in traded.load_report(TRADING_DATE)["summary"]
+
+    def test_report_without_key_is_template(self, settings, market_map, traded):
+        bars = LocalBars(settings.data_dir / "bars")
+        run = run_eod(**self.base_kw(settings, market_map, traded, bars))
+        assert run["report"] == "template"
+        assert traded.load_report(TRADING_DATE)["model"] == "template"
+
+    def test_fundamentals_written_best_effort(self, settings, market_map, traded):
+        bars = LocalBars(settings.data_dir / "bars")
+        kw = self.base_kw(settings, market_map, traded, bars)
+        val = {"2330": {"yield_rate": 1.85, "per": 28.3, "pbr": 6.12, "eps": 9.58}}
+        run = run_eod(valuation_fetch=lambda: val, **kw)
+        assert run["status"] == "ok"
+        doc = traded.load_fundamentals(TRADING_DATE)
+        assert set(doc["codes"]) == {"2330"}  # 只留觀察清單內
+
+    def test_fundamentals_failure_non_fatal(self, settings, market_map, traded):
+        bars = LocalBars(settings.data_dir / "bars")
+        run = run_eod(valuation_fetch=failing(503, "err"),
+                      **self.base_kw(settings, market_map, traded, bars))
+        assert run["status"] == "ok"  # best-effort：不影響本輪
+        assert any(e.get("step") == "fundamentals" for e in run["errors"])
+        assert traded.load_fundamentals(TRADING_DATE) is None

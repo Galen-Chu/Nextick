@@ -88,6 +88,18 @@ def daily_indicators(bars: list[dict]) -> dict:
     }
 
 
+def indicator_series(bars: list[dict], keys=("ma5", "ma20", "ma60", "ma120", "ma240",
+                                             "dif", "dea", "osc", "rsi14", "k", "d")) -> dict:
+    """整段序列（FR-06：個股頁圖表疊圖/切換用）。回傳 {dates, close, <key>…}。"""
+    if not bars:
+        return {"dates": []}
+    s = _series_from_bars(bars)
+    out = {"dates": [b.get("date") for b in bars], "close": s["close"]}
+    for k in keys:
+        out[k] = s.get(k)
+    return out
+
+
 def baseline_predict(bars: list[dict]) -> dict:
     """基準模型（§6：六票趨勢 × KD 時機）對「次日方向」的預測。
 

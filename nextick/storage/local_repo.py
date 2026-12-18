@@ -111,6 +111,19 @@ class LocalRepo:
         doc["events"].extend(e for e in events if e["id"] not in known)
         self._write(f"alert_events/{date}.json", doc)
 
+    # --- 報告與基本面（階段 3，FR-12／FR-13）---
+    def save_report(self, date: str, doc: dict) -> None:
+        self._write(f"reports/{date}.json", doc)
+
+    def load_report(self, date: str) -> dict | None:
+        return self._read(f"reports/{date}.json", None)
+
+    def save_fundamentals(self, date: str, doc: dict) -> None:
+        self._write(f"fundamentals/{date}.json", doc)
+
+    def load_fundamentals(self, date: str) -> dict | None:
+        return self._read(f"fundamentals/{date}.json", None)
+
     # --- 盤中序列（30 分快照，§5.5 bars interval=30m）---
     def load_day_slots(self, date: str) -> list[dict]:
         d = self.root / "snapshots" / date

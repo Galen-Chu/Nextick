@@ -36,6 +36,8 @@ class Settings:
     mis_timeout: int
     mis_retries: int
     gcs_bucket: str             # bars 用；空字串 → f"{gcp_project}-nextick"
+    gemini_key: str             # FR-12；空字串 → 樣板摘要（金鑰不進版控/前端，規則 6）
+    gemini_model: str
 
     @classmethod
     def from_env(cls) -> "Settings":
@@ -53,6 +55,8 @@ class Settings:
             mis_timeout=int(_env("NEXTICK_MIS_TIMEOUT", "30")),
             mis_retries=min(int(_env("NEXTICK_MIS_RETRIES", "1")), MIS_RETRIES_MAX),
             gcs_bucket=_env("NEXTICK_GCS_BUCKET"),
+            gemini_key=_env("NEXTICK_GEMINI_KEY"),
+            gemini_model=_env("NEXTICK_GEMINI_MODEL", "gemini-2.5-flash"),
         )
 
 

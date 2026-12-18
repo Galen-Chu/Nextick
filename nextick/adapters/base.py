@@ -47,6 +47,24 @@ def http_get_json(url: str, timeout: int = 30):
         raise HttpError(0, f"non-JSON response ({body[:60]!r})") from e
 
 
+def http_post_json(url: str, payload: dict, timeout: int = 30) -> dict:
+    """POST JSON → dict（FR-12 Gemini 等）。失敗一律 HttpError。"""
+    data = json.dumps(payload).encode("utf-8")
+    req = urllib.request.Request(url, data=data, method="POST",
+                                 headers={"User-Agent": UA, "Content-Type": "application/json"})
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            body = resp.read()
+    except urllib.error.HTTPError as e:
+        raise HttpError(e.code, str(e.reason)) from e
+    except Exception as e:
+        raise HttpError(0, f"{type(e).__name__}: {e}") from e
+    try:
+        return json.loads(body.decode("utf-8", errors="replace"))
+    except json.JSONDecodeError as e:
+        raise HttpError(0, f"non-JSON response ({body[:60]!r})") from e
+
+
 def to_float(v):
     """OpenAPI 數字欄位 tolerant 解析：字串／千分位／'--'／None → float | None。"""
     if v is None:

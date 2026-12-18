@@ -8,6 +8,9 @@
 4. 日線指標＋RSI(14)寫入 `indicators/{YYYYMMDD}`；基準模型（六票趨勢 × KD 時機）
    每日預測寫入 `predictions/{YYYYMMDD}`（§11 裁決提前；趨勢需 ≥65 個交易日 bars，
    上線初期 direction 為 null——honest，不捏造）。
+5. 題材摘要寫 `reports/{YYYYMMDD}`（FR-12：Gemini 優先、缺 key／失敗退確定性樣板；
+   以官方收盤重算的題材強弱為本）。上市估值寫 `fundamentals/{YYYYMMDD}`
+   （FR-13：殖利率／PER／PBR／EPS；上櫃來源待補，best-effort 不影響狀態）。
 
 交易日判斷：以「今日有快照」為準——latest 日期非今日 → `skipped_closed`
 （當日 snapshot 全失敗也會走到這裡，失敗已在 system_runs 留痕，fail-visible）。
@@ -23,26 +26,32 @@ import json
 import sys
 import time
 import uuid
+from functools import partial
 
 from nextick.adapters import tpex_openapi, twse_openapi
 from nextick.adapters.base import HttpError
 from nextick.domain.alerts import EOD_KINDS, evaluate_eod_rule, triggered_event
 from nextick.domain.indicators import baseline_predict, daily_indicators
+from nextick.domain.report import gemini_summary, template_summary
+from nextick.domain.themes import theme_strengths
 from nextick.jobs.snapshot_job import exit_code, load_watchlist
 from nextick.settings import Settings, build_bars, build_repo
 from nextick.util import date_str, now_tpe, slot_str
 
 
 def run_eod(settings: Settings | None = None, twse_fetch=None, tpex_fetch=None,
-            repo=None, bars=None, now: dt.datetime | None = None, log=print) -> dict:
+            valuation_fetch=None, gemini_fn=None, repo=None, bars=None,
+            now: dt.datetime | None = None, log=print) -> dict:
     settings = settings or Settings.from_env()
     now = now or now_tpe()
     date = date_str(now)
     twse_fetch = twse_fetch or twse_openapi.fetch_daily
     tpex_fetch = tpex_fetch or tpex_openapi.fetch_daily
+    valuation_fetch = valuation_fetch or twse_openapi.fetch_valuation
     repo = repo or build_repo(settings)
     bars = bars or build_bars(settings)
-    codes = load_watchlist(settings.watchlist_path)["unique_codes"]
+    watchlist = load_watchlist(settings.watchlist_path)
+    codes = watchlist["unique_codes"]
 
     run = {"run_id": f"{date}-eod-{uuid.uuid4().hex[:8]}", "kind": "eod",
            "date": date, "slot": slot_str(now), "started_at": now.isoformat(),
@@ -170,11 +179,38 @@ def run_eod(settings: Settings | None = None, twse_fetch=None, tpex_fetch=None,
         if events:
             run["alerts"] = len(events)
 
+    # 題材摘要（FR-12）：以官方收盤重算強弱；Gemini 失敗一律退樣板（不可讓本輪失敗）
+    themes = theme_strengths(quotes, watchlist)
+    if gemini_fn is None and settings.gemini_key:
+        gemini_fn = partial(gemini_summary, settings.gemini_key,
+                            model=settings.gemini_model)
+    report_model = "template"
+    try:
+        if gemini_fn is not None:
+            summary = gemini_fn(themes, date)
+            report_model = "gemini"
+        else:
+            summary = template_summary(themes, date)
+    except Exception as e:
+        run["errors"].append({"step": "report", "error": f"gemini 退回樣板：{e}"})
+        summary = template_summary(themes, date)
+    repo.save_report(date, {"date": date, "generated_at": now.isoformat(),
+                            "model": report_model, "summary": summary})
+
+    # 基本面（FR-13）：best-effort，來源失敗只記錄、不影響本輪狀態
+    try:
+        valuation = valuation_fetch()
+        repo.save_fundamentals(date, {
+            "date": date, "generated_at": now.isoformat(),
+            "codes": {c: valuation[c] for c in codes if c in valuation}})
+    except HttpError as e:
+        run["errors"].append({"step": "fundamentals", "status": e.status, "error": str(e)})
+
     status = "partial" if any(not s.get("ok") for s in sources.values()) else "ok"
     return finish(status=status, official=official, bars=written,
                   indicators=len(indicators_doc["codes"]), predictions_ready=ready,
                   inactive_count=len(inactive), inactive=inactive, sources=sources,
-                  alerts=len(events))
+                  alerts=len(events), report=report_model)
 
 
 def main() -> int:
