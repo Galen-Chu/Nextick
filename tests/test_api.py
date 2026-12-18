@@ -2,7 +2,7 @@
 import pytest
 from fastapi.testclient import TestClient
 
-from nextick.api.app import create_app
+from nextick.api.app import SecuritiesNameCache, create_app
 from nextick.jobs.snapshot_job import run_snapshot
 from nextick.storage.local_repo import LocalRepo
 
@@ -83,6 +83,61 @@ class TestApi:
         assert len(r["runs"]) >= 1
         assert r["runs"][0]["status"] == "ok"
         assert r["latest_date"] == TRADING_DATE
+
+    def test_system_status_runs_param_clamped(self, seeded):
+        app, _ = seeded
+        with TestClient(app) as c:
+            assert len(c.get("/api/system/status?runs=1").json()["runs"]) == 1
+            assert len(c.get("/api/system/status?runs=999").json()["runs"]) <= 50
+
+
+class TestSecuritiesNameCache:
+    """O1：watchlist 名稱快取——60 秒輪詢不再每分鐘重讀 securities 全集合。"""
+
+    class CountingRepo:
+        def __init__(self, inner):
+            self.inner = inner
+            self.securities_reads = 0
+
+        def __getattr__(self, name):
+            return getattr(self.inner, name)
+
+        def load_securities(self):
+            self.securities_reads += 1
+            return self.inner.load_securities()
+
+    def test_repeated_calls_hit_cache(self, seeded):
+        app, repo = seeded
+        counting = self.CountingRepo(repo)
+        app.state.repo = counting
+        app.state.names_cache = SecuritiesNameCache(counting)
+        with TestClient(app) as c:
+            for _ in range(5):
+                wl = c.get("/api/watchlist").json()
+        assert counting.securities_reads == 1  # TTL 內只讀一次
+        names = next(t for t in wl["themes"] if t["id"] == "chips")["names"]
+        assert names["2330"] == "測試2330"  # 內容不變
+
+    def test_cache_expires_after_ttl(self, seeded):
+        app, repo = seeded
+        counting = self.CountingRepo(repo)
+        app.state.repo = counting
+        clock = [0.0]
+        app.state.names_cache = SecuritiesNameCache(counting, ttl=100.0, clock=lambda: clock[0])
+        with TestClient(app) as c:
+            c.get("/api/watchlist")
+            clock[0] = 101.0  # 越過 TTL
+            c.get("/api/watchlist")
+        assert counting.securities_reads == 2
+
+    def test_empty_result_is_not_cached(self, settings, watchlist):
+        app = create_app(settings)  # 空 data_dir：securities 尚未建立
+        with TestClient(app) as c:
+            for _ in range(3):
+                assert c.get("/api/watchlist").status_code == 200
+        # 查無任何名稱 → 不快取，下次直接重讀（一旦 Job 寫入即拿到名稱）
+        cache = app.state.names_cache
+        assert cache._names is None
 
 
 class TestAuthGate:

@@ -6,6 +6,7 @@ bars／indicators／alerts／predictions 屬階段 2–3。
 from __future__ import annotations
 
 import json
+import time
 from pathlib import Path
 
 from fastapi import Depends, FastAPI
@@ -16,6 +17,31 @@ from nextick.settings import Settings, build_repo
 from nextick.util import now_tpe
 
 ROOT = Path(__file__).resolve().parents[2]
+
+SEC_CACHE_TTL = 600.0  # 秒；名稱變動（少見）最遲 10 分鐘生效
+
+
+class SecuritiesNameCache:
+    """watchlist 名稱的 in-memory 快取（O1）：前端的 60 秒輪詢原本每次重讀
+    securities 全集合（101 次文件讀取），頁面全天開著會超過 Firestore 免費額度。
+    服務 max-instances=1，單一進程內快取即一致。查無任何名稱時不快取（下次重試）。
+    """
+
+    def __init__(self, repo, ttl: float = SEC_CACHE_TTL, clock=time.monotonic):
+        self._repo = repo
+        self._ttl = ttl
+        self._clock = clock
+        self._names: dict[str, str | None] | None = None
+        self._at = 0.0
+
+    def names(self, codes: list[str]) -> dict[str, str | None]:
+        if self._names is None or self._clock() - self._at > self._ttl:
+            securities = self._repo.load_securities()
+            fresh = {c: (securities.get(c) or {}).get("name") for c in codes}
+            if any(v is not None for v in fresh.values()):
+                self._names, self._at = fresh, self._clock()
+            return fresh
+        return self._names
 
 
 class SPAStaticFiles:
@@ -43,6 +69,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app = FastAPI(title="NexTick API", version=__version__)
     app.state.settings = settings
     app.state.repo = build_repo(settings)
+    app.state.names_cache = SecuritiesNameCache(app.state.repo)
     auth = build_auth(settings)
 
     @app.get("/api/health")
@@ -66,8 +93,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @app.get("/api/watchlist", dependencies=[Depends(auth)])
     async def watchlist():
         config = _load_watchlist(settings)
-        securities = app.state.repo.load_securities()
-        names = {c: (securities.get(c) or {}).get("name") for c in config["unique_codes"]}
+        names = app.state.names_cache.names(config["unique_codes"])
         return {"version": config.get("version"), "categories": config["categories"],
                 "themes": [{**t, "names": {c: names.get(c) for c in t["codes"]}}
                            for t in config["themes"]]}
@@ -79,12 +105,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 "generated_at": doc.get("generated_at")}
 
     @app.get("/api/system/status", dependencies=[Depends(auth)])
-    async def system_status():
+    async def system_status(runs: int = 20):
+        """runs：清單筆數，夾在 1–50（O1：輪詢可帶 runs=1，完整清單留給系統分頁）。"""
         doc = app.state.repo.get_latest() or {}
         return {"now": now_tpe().isoformat(),
                 "latest_generated_at": doc.get("generated_at"),
                 "latest_date": doc.get("date"), "latest_slot": doc.get("slot"),
-                "runs": app.state.repo.list_runs(20)}
+                "runs": app.state.repo.list_runs(max(1, min(runs, 50)))}
 
     dist = ROOT / "frontend" / "dist"
     if dist.is_dir():
