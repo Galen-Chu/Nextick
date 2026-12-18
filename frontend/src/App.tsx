@@ -11,8 +11,9 @@ const SystemPage = lazy(() => import('./pages/SystemPage'));
 const StockPage = lazy(() => import('./pages/StockPage'));
 const AlertsPage = lazy(() => import('./pages/AlertsPage'));
 const ModelPage = lazy(() => import('./pages/ModelPage'));
+const MarketPage = lazy(() => import('./pages/MarketPage'));
 
-type Tab = 'overview' | 'watchlist' | 'stock' | 'alerts' | 'model' | 'system';
+type Tab = 'overview' | 'watchlist' | 'stock' | 'market' | 'alerts' | 'model' | 'system';
 
 export default function App() {
   const [tab, setTab] = useState<Tab>('overview');
@@ -117,6 +118,7 @@ export default function App() {
         <nav className="tabs">
           <button className={tab === 'overview' ? 'on' : ''} onClick={() => setTab('overview')}>總覽</button>
           <button className={tab === 'watchlist' ? 'on' : ''} onClick={() => setTab('watchlist')}>觀察清單</button>
+          <button className={tab === 'market' ? 'on' : ''} onClick={() => setTab('market')}>大盤</button>
           <button className={tab === 'alerts' ? 'on' : ''} onClick={() => setTab('alerts')}>警示</button>
           <button className={tab === 'model' ? 'on' : ''} onClick={() => setTab('model')}>模型</button>
           <button className={tab === 'system' ? 'on' : ''} onClick={() => setTab('system')}>系統</button>
@@ -156,6 +158,7 @@ export default function App() {
               quote={latest?.quotes?.[stockCode] ?? null}
               onBack={() => setTab('watchlist')} />
           )}
+          {tab === 'market' && <MarketPage />}
           {tab === 'alerts' && <AlertsPage watchlist={watchlist} />}
           {tab === 'model' && <ModelPage watchlist={watchlist} />}
           {tab === 'system' && <SystemPage status={status} />}
