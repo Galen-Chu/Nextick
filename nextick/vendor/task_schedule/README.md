@@ -8,3 +8,5 @@ NexTick 與 [TASK-Schedule](https://github.com/Galen-Chu/TASK-Schedule) 沒有�
 | --- | --- | --- | --- | --- | --- |
 | `indicators.py` | `Investigation_Intelligence/indicators.py` | `fd3d2335d1961e177bc2e22240bdc028ea5fc3f0` | 2026-12-18 | MIT | `tests/test_vendor_indicators.py`（以來源版本輸出釘住） |
 | `backtest.py` | `Investigation_Intelligence/analysis.py` 的 `backtest_summary`（輸入形態改為日 K 列表，演算法不改） | `fd3d2335d1961e177bc2e22240bdc028ea5fc3f0` | 2026-12-18 | MIT | `tests/test_vendor_backtest.py`（與來源版本同輸入比對） |
+| `twse_history.py` | `core/data/twse_history.py` 的解析器與 32 類股常數（刪去檔案 I/O 與 update_* 迴圈） | `fd3d2335d1961e177bc2e22240bdc028ea5fc3f0` | 2026-12-18 | MIT | `tests/test_vendor_market.py`（2026-12-18 實擷 fixtures 釘住） |
+| `chips.py` | `core/data/fetchers.py` 的五個籌碼解析（T86／MI_MARGN／TX OI／Put-Call／漲跌家數，改成吃 payload 的純函式） | `fd3d2335d1961e177bc2e22240bdc028ea5fc3f0` | 2026-12-18 | MIT | `tests/test_vendor_market.py`（同上） |

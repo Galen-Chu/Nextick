@@ -19,11 +19,14 @@ EOD_NOW = dt.datetime(2026, 12, 15, 14, 40, 0, tzinfo=TPE)
 
 @pytest.fixture(autouse=True)
 def _offline_fundamentals(monkeypatch):
-    """基本面四來源的預設 fetcher 一律換空 map——測試不打真實 OpenAPI。"""
+    """基本面四來源與大盤步驟的預設抓取一律換空——測試不打真實來源。"""
     for mod, names in ((twse_openapi, ("fetch_valuation", "fetch_monthly_revenue")),
                        (tpex_openapi, ("fetch_valuation", "fetch_monthly_revenue"))):
         for name in names:
             monkeypatch.setattr(mod, name, lambda *a, **k: {})
+    import nextick.jobs.market_update as market_update
+    monkeypatch.setattr(market_update, "run_market_update",
+                        lambda *a, **k: {"errors": []})
 
 
 def failing(status: int = 0, msg: str = "TimeoutError"):
@@ -331,3 +334,31 @@ class TestPhase3Steps:
         run = run_eod(**self.base_kw(settings, market_map, traded, bars))
         assert run["status"] == "ok"
         assert "daily_report" not in traded.load_report(TRADING_DATE)
+
+
+class TestMarketStep:
+    """步驟 6（大盤與籌碼）：market_fn 結果入 run 摘要；失敗不影響本輪。"""
+
+    def kw(self, settings, market_map, traded, bars):
+        twse, tpex = split_by_market(bar_map(market_map), market_map)
+        return dict(settings=settings, twse_fetch=lambda: twse, tpex_fetch=lambda: tpex,
+                    repo=traded, bars=bars, now=EOD_NOW, log=lambda *_: None)
+
+    def test_result_recorded(self, settings, market_map, traded):
+        bars = LocalBars(settings.data_dir / "bars")
+        market = {"taiex_added": 3, "sector_date": TRADING_DATE,
+                  "chips_updated": ["insti"], "errors": []}
+        run = run_eod(market_fn=lambda: market,
+                      **self.kw(settings, market_map, traded, bars))
+        assert run["status"] == "ok"
+        assert run["market"] == {"taiex_added": 3, "sector_date": TRADING_DATE,
+                                 "chips_updated": ["insti"]}
+
+    def test_failure_non_fatal(self, settings, market_map, traded):
+        bars = LocalBars(settings.data_dir / "bars")
+
+        def boom():
+            raise HttpError(500, "err")
+        run = run_eod(market_fn=boom, **self.kw(settings, market_map, traded, bars))
+        assert run["status"] == "ok"
+        assert any(e.get("step") == "market" for e in run["errors"])

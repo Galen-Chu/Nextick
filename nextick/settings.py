@@ -85,3 +85,13 @@ def build_bars(settings: Settings):
         return GcsBars(bucket, project=settings.gcp_project or None)
     from nextick.storage.bars import LocalBars
     return LocalBars(settings.data_dir / "bars")
+
+
+def build_market_store(settings: Settings):
+    """大盤資料儲存（§5.3）：firestore → GCS，local → JSON 檔。"""
+    if settings.storage_mode == "firestore":
+        from nextick.storage.market import GcsMarketStore
+        bucket = settings.gcs_bucket or f"{settings.gcp_project}-nextick"
+        return GcsMarketStore(bucket, project=settings.gcp_project or None)
+    from nextick.storage.market import LocalMarketStore
+    return LocalMarketStore(settings.data_dir / "market")

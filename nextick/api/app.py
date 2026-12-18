@@ -20,7 +20,8 @@ from nextick.domain.alerts import EOD_KINDS, KIND_LABELS, SNAPSHOT_KINDS
 from nextick.domain.evaluation import evaluate_predictions
 from nextick.domain.indicators import indicator_series
 from nextick.vendor.task_schedule.backtest import backtest_summary
-from nextick.settings import Settings, build_bars, build_repo
+from nextick.domain.market import chips_panel, sectors_panel, taiex_panel
+from nextick.settings import Settings, build_bars, build_market_store, build_repo
 from nextick.util import TPE, date_str, now_tpe
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -95,6 +96,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.settings = settings
     app.state.repo = build_repo(settings)
     app.state.bars = build_bars(settings)
+    app.state.market_store = build_market_store(settings)
     app.state.names_cache = SecuritiesNameCache(app.state.repo)
     app.state.bars_cache = BarsHistoryCache(app.state.bars)
     auth = build_auth(settings)
@@ -304,6 +306,16 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             if doc:
                 return doc
         return {"empty": True, "reason": "尚無摘要（等待 eod_job）"}
+
+    @app.get("/api/market", dependencies=[Depends(auth)])
+    async def market():
+        """大盤面板（eod 步驟 6 更新；最近盤後）：加權指數指標／32 類股／籌碼。
+        無資料時各區塊為 null——前端如實顯示等待 eod。"""
+        store = app.state.market_store
+        taiex = store.load("taiex")
+        return {"taiex": taiex_panel(taiex),
+                "sectors": sectors_panel(store.load("sectors"), taiex),
+                "chips": chips_panel(store.load("chips"))}
 
     dist = ROOT / "frontend" / "dist"
     if dist.is_dir():

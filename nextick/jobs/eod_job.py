@@ -13,6 +13,9 @@
    有設定 NEXTICK_DRIVE_FOLDER_ID 時取資料夾內最近檔案；失敗只記錄、不加連結）。
    基本面寫 `fundamentals/{YYYYMMDD}`（FR-13：上市估值 BWIBBU_ALL＋上櫃估值 peratio
    ＋上市／上櫃月營收 t187ap05，四來源各自 best-effort，不影響狀態）。
+6. 大盤與籌碼（§5.7 引用清單）：加權指數日 K／32 類股／三大法人／融資融券／
+   外資期貨淨 OI／Put-Call 比／漲跌家數 → `market/*.json`（GCS／local；
+   `jobs/market_update.py`，全部 best-effort 不影響狀態）。
 
 交易日判斷：以「今日有快照」為準——latest 日期非今日 → `skipped_closed`
 （當日 snapshot 全失敗也會走到這裡，失敗已在 system_runs 留痕，fail-visible）。
@@ -46,7 +49,8 @@ from nextick.util import date_str, now_tpe, slot_str
 def run_eod(settings: Settings | None = None, twse_fetch=None, tpex_fetch=None,
             valuation_fetch=None, gemini_fn=None, repo=None, bars=None,
             tpex_valuation_fetch=None, revenue_fetch=None, revenue_otc_fetch=None,
-            drive_fn=None, now: dt.datetime | None = None, log=print) -> dict:
+            drive_fn=None, market_fn=None, now: dt.datetime | None = None,
+            log=print) -> dict:
     settings = settings or Settings.from_env()
     now = now or now_tpe()
     date = date_str(now)
@@ -233,6 +237,20 @@ def run_eod(settings: Settings | None = None, twse_fetch=None, tpex_fetch=None,
     if merged:
         repo.save_fundamentals(date, {"date": date, "generated_at": now.isoformat(),
                                       "codes": merged})
+
+    # 大盤與籌碼（步驟 6）：best-effort——整段失敗只記錄，不影響本輪狀態
+    if market_fn is None:
+        from nextick.jobs.market_update import run_market_update
+        market_fn = lambda: run_market_update(settings=settings, log=log)  # noqa: E731
+    try:
+        market = market_fn()
+        run["market"] = {k: market.get(k) for k in
+                         ("taiex_added", "sector_date", "chips_updated") if k in market}
+        for e in market.get("errors") or []:
+            run["errors"].append({"step": f"market.{e.get('step')}",
+                                  **{k: e[k] for k in ("status", "error") if k in e}})
+    except Exception as e:
+        run["errors"].append({"step": "market", "error": str(e)})
 
     status = "partial" if any(not s.get("ok") for s in sources.values()) else "ok"
     return finish(status=status, official=official, bars=written,
