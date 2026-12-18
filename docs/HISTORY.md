@@ -300,3 +300,38 @@ Drive 全鏈路（共用資料夾→TokenCreator→env→模型頁連結）與 G
 - `tests/test_snapshot_job.py` 加 `TestVolumeSpike`（2）：種 20 個過去交易日的 1030 slot →
   快照後 2330（2.5×）標異常、3081 比值 1.0；種 5 天 → 未就緒標記、無比值。
 - `tests/test_vendor_backtest.py`（3）＋`tests/test_api.py` 加回測端點（足夠/不足）。
+
+## 2026-12-18（續九）　歷史日 K 回補（branch `phase4/backfill`）
+
+使用者指示「繼續開發歷史日K回補」。217 測試全過、verify_kit 全綠、adapter 對真實端點
+各實測一次（2330/5483 各 21 根 11 月日 K）。
+
+### 端點查證（OpenAPI 沒有歷史，逐一挖掘傳統 JSON 端點）
+
+- TWSE：`/rwd/zh/afterTrading/STOCK_DAY?date=YYYYMM01&stockNo=<code>&response=json`
+  （TASK-Schedule 307 教訓沿用：過速→HTTP 307 轉封鎖頁→非 JSON→視為失敗退避）。
+- TPEX：舊 `st41.php` 已 404。由 404 頁 footer 找到新頁 → 反查 tables.js 得
+  `API_PATTERN="/www/{LANG}/{ACTION}"`、action=`afterTrading/tradingStock`。
+  **參數地雷（逐一實測釘住）**：月份由 `date`（西元 YYYY/MM/01）控制；只給 `d`（民國年/月）
+  會被忽略永遠回當月；只給 `date` 回「參數輸入錯誤」——兩者並用才正確。歷史深度至
+  民國 113 年無虞。上櫃量為**張數**（×1000 轉股數，與 eod TradingShares 同單位）。
+
+### 實作
+
+- `nextick/adapters/history_quotes.py`：純解析器（parse_twse_month／parse_tpex_month，
+  fixture 為實擷值）＋月份 fetch（stat 非 OK／空 tables＝當月無資料，非錯誤）。
+- `nextick/jobs/backfill_job.py`：手動一次性（不排程）。市場別取自 securities（缺→跳過
+  並記錄）；月份數 NEXTICK_BACKFILL_MONTHS（3–24 夾限）；請求間隔 ≥1 秒；失敗退避
+  20×attempt 秒重試 ≤2，仍失敗**停止該來源**（已落地月份保留、重跑冪等續補）；
+  **當日列不寫入**（今天由 eod_job 擁有）；結束寫 system_runs（kind=backfill，
+  含各來源統計與「日 K <65 根」代號數）。狀態 ok／partial／failed。
+- `bars.append_many`：整批 upsert——GCS 從逐筆讀寫（~250×2 操作/檔）改每檔 1 讀 1 寫。
+- 誠實邊界（Spec §5.4 已記）：回補的是日 K——回測／趨勢預測／MA 序列即刻有史；
+  FR-10 命中率不以回補資料事後偽造（預測史自上線日累積）。
+
+### 測試（204→217）
+
+`tests/test_backfill.py`（13）：解析器（含張→股、stat 非 OK、空表）、URL 釘住（TPEX
+雙日期參數）、月份序列跨年、run_backfill 五態（ok／當日排除／中停 partial＋另一來源
+照常＋退避 20 秒／無市場別全跳過／below_trend_gate 計滿）。Settings 補
+backfill_months／backfill_pause（conftest＋test_api 三處）。

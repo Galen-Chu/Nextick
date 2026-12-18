@@ -44,7 +44,8 @@ npm install && npm run build      # 建置前端；npm run dev 可代理 /api �
 環境變數：`NEXTICK_STORAGE`（local/firestore）、`NEXTICK_AUTH_MODE`（none/google）、
 `NEXTICK_ALLOWED_EMAILS`、`NEXTICK_GCP_PROJECT`、`NEXTICK_DATA_DIR`（預設 `data/`）、
 `NEXTICK_GEMINI_KEY`／`NEXTICK_GEMINI_MODEL`（選配：題材摘要，見「Gemini 題材摘要」）、
-`NEXTICK_DRIVE_FOLDER_ID`／`NEXTICK_DRIVE_IMPERSONATE`（選配：日報連結，見「TASK-Schedule 日報連結」）。
+`NEXTICK_DRIVE_FOLDER_ID`／`NEXTICK_DRIVE_IMPERSONATE`（選配：日報連結，見「TASK-Schedule 日報連結」）、
+`NEXTICK_BACKFILL_MONTHS`／`NEXTICK_BACKFILL_PAUSE`（選配：歷史日 K 回補，見「歷史日 K 回補」）。
 
 ## 部署（Cloud Shell）
 
@@ -143,6 +144,33 @@ eod_job 每日以 Drive API 取**資料夾內最近修改檔案**的名稱與連
 
 未設定或任何步驟失敗 → 模型頁如實顯示「未取得」，不影響 eod 執行。
 與 Gemini key 同：`deploy_jobs.sh` 重跑會清掉手動設的變數，需重設（或加進腳本 `COMMON_ENV`）。
+
+### 歷史日 K 回補（選配，一次性手動）
+
+讓回測（FR-14）與趨勢預測即刻有歷史可用，不必等日 K 自然累積 105+ 個交易日。
+來源為官方個股月表（上市＝證交所 STOCK_DAY、上櫃＝櫃買 tradingStock），請求間隔 1 秒、
+失敗退避重試後停該來源——重跑冪等續補。**先決條件：跑過至少一次 snapshot_job**
+（市場別取自 securities）。
+
+本機（寫到 `data/bars/`）：
+
+```bash
+.venv/Scripts/python -m nextick.jobs.backfill_job
+```
+
+Cloud Shell（寫到 GCS `bars/daily/`，部署後執行一次即可）：
+
+```bash
+python3 -m venv .venv && .venv/bin/pip install -r requirements-dev.txt
+NEXTICK_STORAGE=firestore NEXTICK_GCP_PROJECT=$PROJECT \
+NEXTICK_GCS_BUCKET=$PROJECT-nextick .venv/bin/python -m nextick.jobs.backfill_job
+```
+
+- 月份數預設 12（`NEXTICK_BACKFILL_MONTHS`，3–24 夾限）；全程約
+  101 檔 × 12 月 ≈ 1,200 個請求 × 1 秒 ≈ 25 分鐘。
+- 完成後執行（或等當日）`nextick-eod` 一次，讓指標與預測以完整歷史重算。
+- 誠實邊界：回補的是日 K——回測/趨勢/MA 序列即刻有史可用；模型評估的命中率
+  不以回補資料事後偽造（預測史自 eod 上線日逐日累積）。
 
 ### 部署後確認
 

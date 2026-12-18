@@ -119,6 +119,8 @@ NexTick 是**獨立專案**（repo：[Galen-Chu/Nextick](https://github.com/Gale
 | 證交所 OpenAPI | `…/v1/opendata/t187ap05_L`（2026-12-18 實測 1,090 筆；MOPS 表） | 上市公司月營收（FR-13） |
 | 櫃買 OpenAPI | `…/openapi/v1/mopsfin_t187ap05_O`（2026-12-18 實測 900 筆；同 MOPS 欄位） | 上櫃公司月營收（FR-13） |
 | Google Drive API v3 | `GET https://www.googleapis.com/drive/v3/files`（資料夾最近檔案；OAuth 見 §5.4 步驟 5） | TASK-Schedule 日報連結（FR-11） |
+| TWSE 傳統 JSON（非 OpenAPI） | `/rwd/zh/afterTrading/STOCK_DAY?date=YYYYMM01&stockNo=<code>&response=json`（個股×月） | 歷史日 K 回補（上市） |
+| 櫃買傳統 JSON（非 OpenAPI） | `/www/zh-tw/afterTrading/tradingStock?d=<民國年/月>&date=<西元YYYY/MM/01>&code=<code>`（個股×月） | 歷史日 K 回補（上櫃） |
 | TASK-Schedule 可引用的實作 | `core/data/twse_history.py`（大盤、32 類股、龍頭股）、`core/data/fetchers.py`（融資融券、三大法人、期貨未平倉、市場廣度） | 大盤與籌碼面板（依 §5.7 複製後改寫） |
 
 上市代號欄位為 `Code`，上櫃為 `SecuritiesCompanyCode`（參考實作 `check_eod` 已處理）。
@@ -132,6 +134,11 @@ NexTick 是**獨立專案**（repo：[Galen-Chu/Nextick](https://github.com/Gale
   YieldRatio/PriceBookRatio/DividendPerShare`（與 swagger 一致）。
 - 月營收兩表（上市/上櫃）同一套中文鍵：`公司代號/資料年月（民國）/營業收入-當月營收/
   營業收入-去年同月增減(%)/累計營業收入-前期比較增減(%)`，金額單位新台幣千元。
+- **回補來源（2026-12-18 逐項實測釘住，均為傳統 JSON 端點——OpenAPI 只給最近一日）**：
+  TWSE `STOCK_DAY` 日期民國、量＝股數、`stat!="OK"`＝當月無資料（非錯誤）；TPEX
+  `tradingStock` 量＝**張數（×1000 轉股數）**，且**月份由 `date`（西元月首日）控制**——
+  只給 `d` 會被忽略永遠回當月、只給 `date` 回參數錯誤，兩者並用才正確。TWSE 對過速以
+  HTTP 307 轉址到封鎖頁（隨頁非 JSON → HttpError），退避 20 秒重試 ≤2、連續失敗停該來源。
 
 ### 4.5 不使用的來源
 
@@ -253,6 +260,18 @@ Nextick/
    不加連結，絕不失敗本輪）。基本面寫 `fundamentals/{YYYYMMDD}`（FR-13：四來源
    上市估值 `BWIBBU_ALL`＋上櫃估值 `peratio`＋上市月營收 `t187ap05_L`＋上櫃月營收
    `t187ap05_O`，各自 best-effort、單一來源失敗只記錄；EPS／除息日無對應欄，如實不顯示）。
+
+**backfill_job（手動一次性，2026-12-18 實作；不在排程內）**
+- 目的：歷史日 K 回補——FR-10 評估與 FR-14 回測不必等日 K 自然累積 105+ 交易日（§6 閘門）。
+- 來源：上市 TWSE `STOCK_DAY`、上櫃 TPEX `tradingStock`（§4.4，個股×月；上櫃張數 ×1000 轉股數）。
+- 禮儀：請求間隔 `NEXTICK_BACKFILL_PAUSE`（預設 1 秒，夾 ≥0.5）；失敗退避 20×attempt 秒重試
+  ≤2，仍失敗**停止該來源本輪**（已取得月份照常落地，重跑冪等續補；不規避）。
+- 月份數 `NEXTICK_BACKFILL_MONTHS`（預設 12，夾 3–24）；**當日列不寫入**（今天的官方收盤由
+  eod_job 擁有）；市場別取自 `securities`（第一次 snapshot 後才有，缺的代號跳過並記錄）。
+- 寫入 `bars.append_many`（每檔讀一次寫一次）；結束寫 `system_runs`（kind=backfill，
+  含各來源統計、錯誤與「日 K <65 根」代號數——fail-visible）。狀態 ok／partial／failed。
+- 邊界（如實）：回補的是**日 K**——趨勢預測、回測、MA/RSI/KD 序列即刻有歷史可用；
+  FR-10 的命中率**不以回補資料事後偽造**（預測史仍自 eod 上線日逐日累積）。
 
 ### 5.5 API（FastAPI）
 
@@ -401,8 +420,10 @@ FR-13（上市＋上櫃估值、月營收——EPS／除息日無來源欄，如
 2026-12-18 進度：FR-07（量能異常標記——基準每日計算一次存 `volume_baselines`，歷史 <20 日
 未就緒、單時點 <10 天不出比值）、FR-14（策略回測——vendor 複製 TASK-Schedule
 `backtest_summary`＋`/api/securities/{code}/backtest`＋個股頁回測表）、前端 code-splitting
-（首屏 bundle 763→581KB，lightweight-charts 173KB 移入個股頁 chunk）已實作，204 離線測試
-全過；FR-07 與 FR-14 的實際數值需日 K／快照史累積後才有（上線初期如實顯示未就緒／樣本不足）。
+（首屏 bundle 763→581KB，lightweight-charts 173KB 移入個股頁 chunk）、**歷史日 K 回補
+`backfill_job`**（手動一次性：上市/上櫃個股月表回補，§4.4／§5.4；部署後在 Cloud Shell
+執行一次即可讓回測/趨勢預測即刻有 12 個月歷史，評估命中率仍不事後偽造）已實作，
+217 離線測試全過；FR-07 的量比數值需快照史滿 20 交易日後才有（如實顯示未就緒）。
 
 ---
 
@@ -469,6 +490,7 @@ FR-13（上市＋上櫃估值、月營收——EPS／除息日無來源欄，如
 | 2026-12-18 | 階段 2 邊角＋階段 3 | 邊角：FR-06 完成——個股頁 MA5/20/60 疊圖切換、RSI14/KD 子圖切換（indicators?series=1）。階段 3（branch `phase3/model`）：FR-09/10 預測查詢與評估面板（雙基準比較、近 20/60 命中率、關卡 3 門檻＝樣本 ≥20 且 ≥基準+5pp，§6 已記定義；bars 10 分鐘快取）；FR-12 題材摘要（官方價重算強弱→Gemini REST，缺 key/失敗退確定性樣板，key 只走環境變數）；FR-13 上市估值（BWIBBU_ALL 欄位輪詢待實機；上櫃待補；月營收未含）。FR-11 日報連結待使用者提供輸出位置（§11-6）。173 測試全過 |
 | 2026-12-18 | 階段 3 收尾：上櫃估值＋月營收＋日報連結（branch `phase3/fundamentals`） | FR-13 補齊：上櫃估值（TPEX peratio）、月營收（上市 t187ap05_L／上櫃 mopsfin_t187ap05_O，四來源各自 best-effort 合併，單位千元→前端億元）；FR-11 實作（§11-6 使用者答覆 Drive「ScheduleReport」）：Drive API v3 取資料夾最近檔案連結進 `reports/{date}.daily_report`，服務帳戶 impersonation 換 drive.readonly，失敗只記錄。**欄位名以官方 swagger＋單次實測 GET 釘住（§4.4）**，並據此更正兩處：BWIBBU_ALL 實際鍵為 PEratio/DividendYield/PBratio 且無 EPS（原輪詢候選全落空——上市估值本會全空）；TPEX 成交量＝TradingShares（原 TradeVolume 候選不存在——上櫃日 K 量本會全空）。eod 測試加 autouse fixture 杜絕基本面來源的意外連網。189 測試全過 |
 | 2026-12-18 | 階段 4 第一輪（branch `phase4/optimize`） | FR-07 量能異常：snapshot_job 計算當時點累計量 ÷ 近 20 交易日同時點平均（`domain/volume.py`；基準每日第一輪計算一次存 `volume_baselines/{date}`，歷史 <20 日存未就緒標記；單時點 <10 天不出比值），報價帶 vol_ratio／vol_spike，觀察清單與個股頁顯示。FR-14 策略回測：vendor 複製 TASK-Schedule `analysis.backtest_summary`（§5.7，輸入改日 K 列表；與來源版本同輸入比對一致後以 PINNED 釘住）＋`/api/securities/{code}/backtest`＋個股頁回測表（分桶統計，樣本不足如實顯示）。效能：前端 React.lazy 分 chunk（首屏 763→581KB，lightweight-charts 173KB 移入個股頁 chunk）。204 測試全過 |
+| 2026-12-18 | 歷史日 K 回補（branch `phase4/backfill`） | `backfill_job`（手動一次性）：上市 TWSE `STOCK_DAY`／上櫃 TPEX `tradingStock` 個股月表 → `bars.append_many` 整批 upsert（每檔 1 讀 1 寫）。來源端點與參數逐項實測釘住（§4.4）：TPEX 舊 st41 已 404、新端點**月份由 `date`（西元月首日）控制且 `d` 必須並存**（只給 d 回當月、只給 date 參數錯誤）、上櫃量為張數需 ×1000。禮儀：間隔 ≥1 秒、退避 20 秒重試 ≤2、連續失敗停該來源（TWSE 307 封鎖頁教訓）；當日列不寫入（eod 擁有今天）；市場別缺的代號跳過。誠實邊界：回測/趨勢即刻有史，FR-10 命中率不事後偽造。217 測試全過 |
 
 ---
 

@@ -19,8 +19,13 @@
       日 K <105 根如實顯示樣本不足
 - [x] 效能：前端 React.lazy 分 chunk——首屏 763→581KB，lightweight-charts 173KB 移入
       個股頁 chunk（按需載入）
-- [ ] FR-07／FR-14 的實際數值：需快照史滿 20 交易日／日 K 滿 105 根（上線後自然累積，
-      無需開發）；歷史日 K 回補（盤後 OpenAPI）仍未排程——要加速再評估
+- [x] 歷史日 K 回補 `backfill_job`（branch `phase4/backfill`，2026-12-18）：手動一次性，
+      上市 TWSE STOCK_DAY／上櫃 TPEX tradingStock 個股月表（端點與參數逐項實測釘住，
+      §4.4——TPEX 舊 st41 已 404、新端點 `date` 參數控制月份且 `d` 需並存、上櫃量張數×1000）；
+      `bars.append_many` 整批 upsert；禮儀間隔 1 秒／退避重試／連續失敗停來源；當日列不寫入。
+      部署後 Cloud Shell 跑一次（指令見 README）→ 回測與趨勢預測即刻有 12 個月歷史
+- [ ] FR-07 量比數值：需快照史滿 20 交易日（自然累積）；FR-10 命中率：預測史自 eod
+      上線日累積（回補**不**事後偽造預測——誠實邊界，§5.4）；FR-14 回測數值在回補後即時可用
 
 **階段 3 進度**——**全部完成（`phase3/model`＋`phase3/fundamentals` 兩分支），待實機驗收**：
 - [x] 邊角 FR-06：個股頁指標顯示切換（MA5/20/60 疊日 K、RSI14 與 KD 子圖開關；`?series=1`）
@@ -50,6 +55,8 @@
 2. README 部署**步驟 6**：`gcloud firestore fields ttls update expireAt --collection-group=slots`（指令未實測，錯誤貼回修正）。
 3. 階段 1 重驗收：連續 2 個交易日後 `python3 tools/acceptance.py nextick-517806`（§9 標準：每日 ≥9 ok、≤120 秒、0 次 403/429）。
 4. 部署 eod：`deploy_jobs.sh` 已含 `nextick-eod` Job 與 14:40 排程；非交易日首跑回 `skipped_closed` 屬正常；盤後跑一次確認 `official_close` 覆蓋與代號核對。
+   接著跑一次**歷史日 K 回補**（README「歷史日 K 回補」段落，約 25 分鐘；完成後再執行
+   一次 `nextick-eod` 讓指標/預測以完整歷史重算——個股頁 MA 序列與回測表即刻有 12 個月資料）。
 5. One Tap 靜默換發：開頁面逾 1 小時（token 過期）後觀察自動換發。
 6. 階段 2＋3＋4 實機項目：警示觸發後 60 秒內收到瀏覽器通知（§9）；個股頁 30 分/日 K、
    指標切換、基本面 chips（估值＋月營收）與回測表（初期如實顯示樣本不足）；eod 後 latest
