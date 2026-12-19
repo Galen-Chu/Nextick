@@ -98,8 +98,10 @@ gcloud config set project $PROJECT
 6. **啟用快照一年保留的 TTL**（一次性；快照文件已帶 `expireAt` 欄位，Firestore TTL 到期自動刪除、不計費）：
 
    ```bash
-   gcloud firestore fields ttls update expireAt --collection-group=slots --project $PROJECT
+   gcloud firestore fields ttls update expireAt --collection-group=slots --enable-ttl --project $PROJECT
    ```
+
+   必須帶 `--enable-ttl`（2026-12-19 實測：省略時 gcloud 報 `Exactly one of (--disable-ttl | [--enable-ttl …]) must be specified`）。
 
 ### Gemini 題材摘要（選配）
 
