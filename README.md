@@ -89,7 +89,7 @@ gcloud config set project $PROJECT
    bash deploy/deploy_jobs.sh $PROJECT $REGION
    ```
 
-5. **建立排程**（`nextick-intraday`，台北時間週一至五 09:00–13:30 每 30 分，每日 10 次）：
+5. **建立排程**（`nextick-intraday`：台北時間週一至五 09:00–13:30 每 30 分，每日 10 次；`nextick-eod`：14:40 盤後。可重跑）：
 
    ```bash
    bash deploy/scheduler.sh $PROJECT $REGION
@@ -201,8 +201,7 @@ gcloud firestore export gs://$PROJECT-nextick-backup --project $PROJECT
 ### 常見問題
 
 - **重跑腳本**：`deploy_service.sh`、`deploy_jobs.sh` 可重跑（會更新；服務的環境變數採合併，已設的 Client ID 會保留，
-  也可用第 4 個參數直接帶入）；`scheduler.sh` 的排程已存在時會報錯，
-  改用 `gcloud scheduler jobs update http nextick-intraday …` 或先刪除再建。
+  也可用第 4 個參數直接帶入）；`scheduler.sh` 也可重跑（排程已存在則以相同設定 update，不存在才 create）。
 - **`--source` 建置 PERMISSION_DENIED（default service account is missing required IAM permissions）**：
   新專案的 Compute Engine 預設服務帳戶沒有編輯者角色。`deploy_service.sh` 會自動授予 `roles/run.builder`（建置）
   與 `roles/datastore.user`（執行期讀寫 Firestore），首次授權後等 120 秒再部署；若仍失敗，等幾分鐘重跑即可。

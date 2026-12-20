@@ -66,7 +66,7 @@
 
 **延後的實機驗收清單（補驗時按序執行；全部通過前階段 1 不算驗收通過）**：
 
-1. ✅ 2026-12-19 完成：Cloud Shell `git pull` → `deploy_service.sh`（revision `nextick-00003-vds`，線上探針見安全標頭、Client ID 保留）＋`deploy_jobs.sh`（snapshot 試跑成功、`nextick-eod` Job 建立）；`nextick-eod` 排程手動建立（`scheduler.sh` 因 `nextick-intraday` 已存在不可整支重跑），首跑 2026-12-21 14:40。
+1. ✅ 2026-12-19 完成：Cloud Shell `git pull` → `deploy_service.sh`（revision `nextick-00003-vds`，線上探針見安全標頭、Client ID 保留）＋`deploy_jobs.sh`（snapshot 試跑成功、`nextick-eod` Job 建立）；`nextick-eod` 排程手動建立（當時 `scheduler.sh` 因 `nextick-intraday` 已存在不可整支重跑；2026-12-20 已改為可重跑），首跑 2026-12-21 14:40。
 2. ✅ 2026-12-19 完成：README 部署**步驟 6** `gcloud firestore fields ttls update expireAt --collection-group=slots --enable-ttl`（首次缺 `--enable-ttl` 報錯，更正後重跑；`ttls list` 顯示 `slots/expireAt` `state: ACTIVE`）。
 3. 階段 1 重驗收：連續 2 個交易日後 `python3 tools/acceptance.py nextick-517806`（§9 標準：每日 ≥9 ok、≤120 秒、0 次 403/429）。
 4. 部署 eod：`deploy_jobs.sh` 已含 `nextick-eod` Job 與 14:40 排程；非交易日首跑回 `skipped_closed` 屬正常；盤後跑一次確認 `official_close` 覆蓋與代號核對。
