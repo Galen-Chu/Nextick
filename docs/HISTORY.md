@@ -436,5 +436,9 @@ facts 傳 Gemini；既有 gemini fake 簽名加第三參數）。
 
 - Cloud Shell 跑 `tools/acceptance.py nextick-517806`：12/21 ok 8/10、12/22 ok 5/10（標準 ≥9）；403/429 兩日全 0；12/22 1200 輪 wall 124.7s 超過 120 秒上限。12/16–18 為舊修訂數據（僅參考）。
 - 新增 `tools/diagnose.py`（本日 744c3aa 起）：攤開非 ok 輪次的批次錯誤——兩日共 10×`TimeoutError: The read operation timed out`＋2×`non-JSON response ('')`，全為單批讀取逾時（30 秒），非被擋。
-- 處置（待使用者於 Cloud Shell 執行）：`gcloud run services update nextick --region asia-east1 --set-env-vars NEXTICK_MIS_TIMEOUT=45`。選 45 的理由：最壞單批 45+45＋間隔 ≈93s，加其他批仍 <120s，不會為了救 ok 率弄破 wall 標準；重試 ≤1 次（紅線）不變。若 45 仍不足再評估 60。
+- 處置（待使用者於 Cloud Shell 執行）：`gcloud run services update nextick --region asia-east1 --update-env-vars NEXTICK_MIS_TIMEOUT=45`。選 45 的理由：最壞單批 45+45＋間隔 ≈93s，加其他批仍 <120s，不會為了救 ok 率弄破 wall 標準；重試 ≤1 次（紅線）不變。若 45 仍不足再評估 60。
 - 之後：連續 2 個交易日（調整生效起算）重跑 acceptance.py；diagnose.py 順手修批次欄位名（size）。
+- 同日指令修正紀錄：最初的處置指令誤寫為兩種錯誤形式，實際執行皆失敗——
+  ① 服務名誤給 `nextick-intraday`（那是 Scheduler 工作名稱；Cloud Run 服務名為 `nextick`）→ "could not be found"；
+  ② 服務名改正後誤用 `--set-env-vars NEXTICK_MIS_TIMEOUT=45`——該語意是**整組取代**，清掉了 `NEXTICK_GCP_PROJECT`／`NEXTICK_STORAGE=firestore`／`NEXTICK_AUTH_MODE=google`／`NEXTICK_ALLOWED_EMAILS`，`settings.from_env` 退回 local/none 預設，新修訂 nextick-00004-s74 容器開機即失敗（未監聽 PORT=8080）。失敗修訂不接流量，線上仍由 nextick-00003-vds 服務，未影響營運。
+  地雷：Cloud Run 改環境變數一律用 `--update-env-vars`（合併），`deploy/deploy_service.sh` 的註解本就有此警告。
