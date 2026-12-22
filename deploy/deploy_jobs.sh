@@ -18,7 +18,7 @@ gcloud run jobs deploy nextick-snapshot \
   --project "$PROJECT" \
   --task-timeout 10m \
   --max-retries 0 \
-  --set-env-vars "$COMMON_ENV" \
+  --update-env-vars "$COMMON_ENV" \
   --command python --args=-m,nextick.jobs.snapshot_job
 
 echo "→ 部署 nextick-eod Job（14:40 盤後：官方收盤覆蓋、日 K、代號核對）…"
@@ -28,7 +28,7 @@ gcloud run jobs deploy nextick-eod \
   --project "$PROJECT" \
   --task-timeout 10m \
   --max-retries 0 \
-  --set-env-vars "$COMMON_ENV" \
+  --update-env-vars "$COMMON_ENV" \
   --command python --args=-m,nextick.jobs.eod_job
 # 註：--args 的值以 - 開頭，必須用 = 綁定，否則 gcloud 當成另一個旗標（expected one argument）
 
