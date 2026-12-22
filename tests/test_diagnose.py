@@ -21,7 +21,7 @@ def _f(**kw):
 
 
 def _batch(n, status="", error=""):
-    f = _f(n=n)
+    f = _f(size=n)
     if status:
         f["status"] = {"stringValue": status}
     if error:

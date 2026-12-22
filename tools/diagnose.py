@@ -62,7 +62,7 @@ def parse_full(fields: dict) -> dict | None:
     for b in _array(fields.get("batches") or {}):
         bf = (b.get("mapValue") or {}).get("fields") or {}
         batches.append({
-            "n": _scalar(bf.get("n") or {}),
+            "n": _scalar(bf.get("size") or bf.get("n") or {}),
             "status": _scalar(bf.get("status") or {}) or "",
             "error": _scalar(bf.get("error") or {}) or "",
         })

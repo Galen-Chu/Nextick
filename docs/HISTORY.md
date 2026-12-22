@@ -430,3 +430,11 @@ taiex_series、leader_hlc 解析（民國日期＋缺價略過）、sectors_pane
 編排（月更不重抓／不完整不採用／失敗不致命／週末跳過併入原測）、API series=1＋leaders、
 安全標頭）。test_report（+2：facts 行為與部分可用）。test_eod_job（+2：facts 進樣板、
 facts 傳 Gemini；既有 gemini fake 簽名加第三參數）。
+
+
+## 2026-12-22 階段 1 第二次驗收（FAIL）與診斷
+
+- Cloud Shell 跑 `tools/acceptance.py nextick-517806`：12/21 ok 8/10、12/22 ok 5/10（標準 ≥9）；403/429 兩日全 0；12/22 1200 輪 wall 124.7s 超過 120 秒上限。12/16–18 為舊修訂數據（僅參考）。
+- 新增 `tools/diagnose.py`（本日 744c3aa 起）：攤開非 ok 輪次的批次錯誤——兩日共 10×`TimeoutError: The read operation timed out`＋2×`non-JSON response ('')`，全為單批讀取逾時（30 秒），非被擋。
+- 處置（待使用者於 Cloud Shell 執行）：`gcloud run services update nextick-intraday --region asia-east1 --set-env-vars NEXTICK_MIS_TIMEOUT=45`。選 45 的理由：最壞單批 45+45＋間隔 ≈93s，加其他批仍 <120s，不會為了救 ok 率弄破 wall 標準；重試 ≤1 次（紅線）不變。若 45 仍不足再評估 60。
+- 之後：連續 2 個交易日（調整生效起算）重跑 acceptance.py；diagnose.py 順手修批次欄位名（size）。
