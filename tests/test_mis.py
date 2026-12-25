@@ -2,7 +2,8 @@
 import pytest
 
 from nextick.adapters.base import HttpError, MisBlocked
-from nextick.adapters.mis import MIS_API, MIS_HOME, Fetcher, MisAdapter
+from nextick.adapters.mis import (MIS_API, MIS_HOME, WARM_PAUSE, WARM_TIMEOUT,
+                                  Fetcher, MisAdapter)
 from nextick.settings import Settings
 
 
@@ -111,3 +112,88 @@ class TestTimeout:
             monkeypatch.delenv(k, raising=False)
         s = Settings.from_env()
         assert s.mis_batch == 40 and s.mis_pause == 1.0 and s.mis_retries == 1
+
+
+class TestWarm:
+    """Fetcher.warm()：專用短逾時、失敗重試 1 次、403/429 立即停（規則 5）。"""
+
+    @staticmethod
+    def _dummy_resp(body: bytes = b"<html>ok</html>"):
+        class _Resp:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *_a):
+                return False
+
+            def read(self):
+                return body
+        return _Resp()
+
+    def test_warm_uses_dedicated_short_timeout_not_batch_timeout(self):
+        seen_timeouts = []
+        f = Fetcher(timeout=45, sleeper=lambda _s: None)
+
+        def fake_open(req, timeout=None):
+            seen_timeouts.append((req.full_url, timeout))
+            return self._dummy_resp(b'{"msgArray": []}')
+
+        f.opener.open = fake_open
+        assert f.warm_timeout == WARM_TIMEOUT
+        assert f.warm() is True
+        f.get_json(MIS_API)
+        assert seen_timeouts == [(MIS_HOME, WARM_TIMEOUT), (MIS_API, 45)]
+
+    def test_warm_timeout_respects_smaller_timeout_and_override(self):
+        assert Fetcher(timeout=5).warm_timeout == 5
+        assert Fetcher(timeout=45, warm_timeout=15).warm_timeout == 15
+        assert Fetcher(warm_retries=5).warm_retries == 1  # 規則 5：重試 ≤ 1 次
+
+    def test_warm_retries_once_and_succeeds(self):
+        calls = []
+        sleeps = []
+        f = Fetcher(timeout=45, sleeper=sleeps.append)
+
+        def fake_get(url, referer=None, timeout=None):
+            calls.append((url, timeout))
+            if len(calls) == 1:
+                raise HttpError(0, "TimeoutError: timed out")
+            return b"<html></html>", 0.2
+
+        f._get = fake_get
+        assert f.warm() is True
+        assert calls == [(MIS_HOME, WARM_TIMEOUT), (MIS_HOME, WARM_TIMEOUT)]
+        assert sleeps == [WARM_PAUSE]
+        assert f.last_warm_error is None
+
+    def test_warm_fails_after_retry_returns_false_and_records_error(self):
+        calls = []
+        sleeps = []
+        f = Fetcher(timeout=45, sleeper=sleeps.append)
+
+        def fake_get(url, referer=None, timeout=None):
+            calls.append((url, timeout))
+            raise HttpError(0, "RemoteDisconnected: closed")
+
+        f._get = fake_get
+        assert f.warm() is False
+        assert len(calls) == 2
+        assert sleeps == [WARM_PAUSE]
+        assert "RemoteDisconnected" in (f.last_warm_error or "")
+
+    @pytest.mark.parametrize("code", [403, 429])
+    def test_warm_403_429_raises_blocked_without_retry(self, code):
+        calls = []
+        sleeps = []
+        f = Fetcher(timeout=45, sleeper=sleeps.append)
+
+        def fake_get(url, referer=None, timeout=None):
+            calls.append(url)
+            raise HttpError(code, "blocked")
+
+        f._get = fake_get
+        with pytest.raises(MisBlocked) as exc:
+            f.warm()
+        assert exc.value.status == code
+        assert len(calls) == 1
+        assert sleeps == []

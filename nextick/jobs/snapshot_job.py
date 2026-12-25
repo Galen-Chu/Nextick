@@ -106,6 +106,22 @@ def changed_securities(codes: list[str], items: list[dict], securities: dict[str
     return changed
 
 
+def has_failed_batch(meta: list[dict]) -> bool:
+    """任一批重試後仍失敗才回 True；第 1 次失敗但重試成功者不算失敗（§5.4）。
+
+    meta 依批次順序紀錄每次嘗試（attempt=1, 2, ...）；
+    僅當某筆帶 error 且下一筆不是該批的後續重試（attempt 未遞增）時，該批才算最終失敗。
+    """
+    for i, b in enumerate(meta):
+        if not b.get("error"):
+            continue
+        nxt = meta[i + 1] if i + 1 < len(meta) else None
+        if nxt is not None and nxt.get("attempt", 1) > b.get("attempt", 1):
+            continue
+        return True
+    return False
+
+
 def run_snapshot(settings: Settings | None = None, adapter: MisAdapter | None = None,
                  repo=None, now: dt.datetime | None = None, log=print) -> dict:
     settings = settings or Settings.from_env()
@@ -133,7 +149,10 @@ def run_snapshot(settings: Settings | None = None, adapter: MisAdapter | None = 
 
     t0 = time.monotonic()
     try:
-        adapter.warm()
+        if adapter.warm() is False:
+            err = getattr(getattr(adapter, "fetcher", None), "last_warm_error", None) or "warm failed"
+            log(f"  ⚠ MIS 首頁預熱失敗（{err}），無 cookie 繼續抓取")
+            run["errors"].append({"step": "mis_warm", "error": err})
         securities = repo.load_securities()
         unknown = [c for c in codes if (securities.get(c) or {}).get("market") not in ("tse", "otc")]
         if unknown:
@@ -203,7 +222,7 @@ def run_snapshot(settings: Settings | None = None, adapter: MisAdapter | None = 
     repo.save_themes_if_absent(watchlist)
     run["errors"].extend([{"step": "mis", **{k: b[k] for k in ("status", "error") if k in b}}
                           for b in meta if b.get("error")])
-    batch_failed = any(b.get("error") for b in meta)
+    batch_failed = has_failed_batch(meta)
 
     # 警示評估（FR-08；同一規則同日僅首次觸發——stale／待補不觸發，規則 3）
     rules = [r for r in repo.load_rules()

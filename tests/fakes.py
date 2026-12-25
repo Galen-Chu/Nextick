@@ -8,6 +8,7 @@ fetch_channels 比照 MisAdapter 自行以 batch 分批，回傳每批 meta：
 - data_date：回應的 d 欄日期（給休市情境）
 - block_on_batches：第幾批被 429 → MisBlocked（該輪停止）
 - fail_batches：第幾批重試後仍失敗 → 該批 meta 帶 error（→ partial／failed）
+- retry_ok_batches：第幾批第 1 次失敗、第 2 次重試成功 → 應判定 ok（非 partial）
 """
 from __future__ import annotations
 
@@ -25,7 +26,7 @@ class FakeMisAdapter:
     def __init__(self, market_map: dict[str, str], data_date: str, *,
                  batch: int = 40, pause: float = 0.0, sleeper=None,
                  no_trade=(), one_side=(), dead=(), missing=(),
-                 block_on_batches=(), fail_batches=(), now=NOW):
+                 block_on_batches=(), fail_batches=(), retry_ok_batches=(), now=NOW):
         self.market = dict(market_map)
         self.data_date = data_date
         self.batch = batch
@@ -36,6 +37,7 @@ class FakeMisAdapter:
         self.missing = set(missing)
         self.block_on_batches = set(block_on_batches)
         self.fail_batches = set(fail_batches)
+        self.retry_ok_batches = set(retry_ok_batches)
         self.calls = 0
         self.resolve_calls = 0
         self.warmed = False
@@ -85,7 +87,18 @@ class FakeMisAdapter:
                 raise MisBlocked(429, "fake blocked")
             if bi in self.fail_batches:
                 meta.append({"size": len(part), "secs": None, "got": 0, "rtcode": None,
+                             "attempt": 1, "status": 0, "error": "TimeoutError: fake"})
+                meta.append({"size": len(part), "secs": None, "got": 0, "rtcode": None,
                              "attempt": 2, "status": 0, "error": "TimeoutError: fake"})
+                continue
+            if bi in self.retry_ok_batches:
+                meta.append({"size": len(part), "secs": None, "got": 0, "rtcode": None,
+                             "attempt": 1, "status": 0, "error": "TimeoutError: fake"})
+                got = self._items_for(part)
+                items.extend(got)
+                meta.append({"size": len(part), "secs": 0.02, "got": len(got),
+                             "rtcode": "0000", "attempt": 2, "status": 200})
+                self._sleep(0)
                 continue
             got = self._items_for(part)
             items.extend(got)

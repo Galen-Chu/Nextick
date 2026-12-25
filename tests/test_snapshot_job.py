@@ -2,7 +2,7 @@
 import datetime as dt
 
 from nextick.jobs.snapshot_job import (attach_themes, build_quotes, exit_code,
-                                       is_trading_day, run_snapshot)
+                                       has_failed_batch, is_trading_day, run_snapshot)
 from nextick.storage.local_repo import LocalRepo
 from nextick.util import TPE
 
@@ -199,6 +199,65 @@ class TestPartialAndFailed:
         run = run_snapshot(settings, adapter=ad, repo=repo, now=NOW, log=lambda *_: None)
         assert run["status"] == "failed"
         assert repo.get_latest() is None
+
+    def test_retry_succeeded_is_ok_not_partial(self, settings, market_map, watchlist):
+        """回歸（2026-12-24 0930/1030）：第 1 次逾時但第 2 次重試成功且 101 檔全得 → ok（非 partial）。"""
+        repo = LocalRepo(settings.data_dir)
+        ad = make_adapter(market_map, retry_ok_batches={1, 2})
+        run = run_snapshot(settings, adapter=ad, repo=repo, now=NOW, log=lambda *_: None)
+        assert run["status"] == "ok"
+        assert run["resolved"] == len(watchlist["unique_codes"])
+        assert exit_code(run["status"]) == 0
+        # 第一次失敗仍保留在 batches 供診斷追蹤
+        assert any(b.get("attempt") == 1 and b.get("error") for b in run["batches"])
+        assert any(b.get("attempt") == 2 and b.get("status") == 200 for b in run["batches"])
+
+    def test_retry_ok_and_another_batch_failed_is_partial(self, settings, market_map, watchlist):
+        """回歸（2026-12-24 1300）：第 3 批重試成功但第 2 批重試後仍失敗 → partial。"""
+        repo = LocalRepo(settings.data_dir)
+        ad = make_adapter(market_map, fail_batches={2}, retry_ok_batches={3})
+        run = run_snapshot(settings, adapter=ad, repo=repo, now=NOW, log=lambda *_: None)
+        assert run["status"] == "partial"
+        assert run["resolved"] == len(watchlist["unique_codes"]) - 40
+        assert exit_code(run["status"]) != 0
+
+    def test_has_failed_batch_cases(self):
+        # 空／全成功
+        assert not has_failed_batch([])
+        assert not has_failed_batch([{"attempt": 1, "status": 200}])
+        # 第 1 次失敗、第 2 次成功（單批／多批）
+        assert not has_failed_batch([
+            {"attempt": 1, "status": 0, "error": "Timeout"},
+            {"attempt": 2, "status": 200},
+            {"attempt": 1, "status": 0, "error": "Timeout"},
+            {"attempt": 2, "status": 200},
+        ])
+        # 第 1、2 次皆失敗（非最後一批）
+        assert has_failed_batch([
+            {"attempt": 1, "status": 0, "error": "Timeout"},
+            {"attempt": 2, "status": 0, "error": "Timeout"},
+            {"attempt": 1, "status": 200},
+        ])
+        # 最後一批重試後仍失敗
+        assert has_failed_batch([
+            {"attempt": 1, "status": 200},
+            {"attempt": 1, "status": 0, "error": "Timeout"},
+            {"attempt": 2, "status": 0, "error": "Timeout"},
+        ])
+        # retries=0 單次失敗無重試
+        assert has_failed_batch([
+            {"attempt": 1, "status": 0, "error": "Timeout"},
+            {"attempt": 1, "status": 200},
+        ])
+
+    def test_warm_failure_logged_in_errors_without_crashing(self, settings, market_map):
+        """warm() 重試後仍失敗（回 False）時記錄 mis_warm，不中斷抓取。"""
+        repo = LocalRepo(settings.data_dir)
+        ad = make_adapter(market_map)
+        ad.warm = lambda: False
+        run = run_snapshot(settings, adapter=ad, repo=repo, now=NOW, log=lambda *_: None)
+        assert run["status"] == "ok"
+        assert any(e.get("step") == "mis_warm" for e in run["errors"])
 
     def test_exit_code_only_ok_and_closed_are_zero(self):
         assert exit_code("ok") == 0 and exit_code("skipped_closed") == 0

@@ -196,7 +196,8 @@ class TestPhase2Api:
         assert r.status_code == 200
         assert [b["date"] for b in r.json()["bars"]] == ["20261214", "20261215"]
 
-    def test_bars_30m_from_snapshots(self, seeded):
+    def test_bars_30m_from_snapshots(self, seeded, monkeypatch):
+        monkeypatch.setattr("nextick.api.app.now_tpe", lambda: NOW)
         app, _ = seeded
         with TestClient(app) as c:
             r = c.get("/api/securities/2330/bars?interval=30m")
@@ -211,7 +212,8 @@ class TestPhase2Api:
         with TestClient(app) as c:
             assert c.get("/api/securities/2330/bars?interval=5m").status_code == 400
 
-    def test_indicators_endpoint(self, seeded):
+    def test_indicators_endpoint(self, seeded, monkeypatch):
+        monkeypatch.setattr("nextick.api.app.now_tpe", lambda: NOW)
         app, repo = seeded
         repo.save_indicators(TRADING_DATE,
                              {"date": TRADING_DATE,
