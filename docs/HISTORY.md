@@ -446,3 +446,31 @@ facts 傳 Gemini；既有 gemini fake 簽名加第三參數）。
 - 追記（同日復原完成，但發現真正的目標是 Job）：使用者從 nextick-00003-vds 抄回五項變數後兩次 update 復原——第一次誤帶範本佔位符（00006-wdv 短暫上線），隨即以正確值重設，**00007-wr4 服務中**；describe 驗收六項到齊（五原值＋NEXTICK_MIS_TIMEOUT=45）。服務網址區域格式 https://nextick-43620778264.asia-east1.run.app（與原 a.run.app 同服務）。
 - **關鍵釐清**：§9 看的 snapshot 是 **Cloud Run Job**（`nextick-snapshot`，排程器打 Job 的 `:run`），Job 有自己的環境變數（`deploy_jobs.sh` 的 COMMON_ENV），**服務 env 改了不影響它**——timeout 還要設在 Job 上：`gcloud run jobs update nextick-snapshot --region asia-east1 --update-env-vars NEXTICK_MIS_TIMEOUT=45`（Job 的 env 未被破壞，merge 即可）。`nextick-eod` 不碰 MIS（無 MisAdapter/timeout 引用），不需設。`deploy_jobs.sh` 兩處 `--set-env-vars` 改 `--update-env-vars`（關閉 12-16 記過的「重跑清掉需補回」地雷）。
 - 追記（同日 Job 更新完成）：使用者執行 `jobs update --update-env-vars NEXTICK_MIS_TIMEOUT=45` 成功，並手動 `jobs execute` 煙霧測試通過（nextick-snapshot-98jw5，1/1 complete；非盤中屬 skipped_closed 正常）。註：`jobs describe --format 'yaml(spec.template.spec.containers[0].env)'` 印出 null，是該 format 路徑對 Job 資源不適用的顯示問題，驗證 env 請用 `--format yaml | grep -A2 "name: NEXTICK"`。至此調整全部到位，待 12-23/12-24 以 45 秒 timeout 的實跑數據驗收 §9。
+
+## 2026-12-23～24 階段 1 第三次驗收（FAIL）與程式修正
+
+### 實測結果（`NEXTICK_MIS_TIMEOUT=45`、`NEXTICK_MIS_BATCH=40`）
+
+| 日期 | `ok`（≥ 9） | 101 檔全取得 | 最長耗時（≤ 120s） | 403/429 | 判定 |
+| --- | --- | --- | --- | --- | --- |
+| 20261223 | 10/10 | 10/10 | 78.1s | 0 | **PASS（首次單日 PASS）** |
+| 20261224 | 6/10 | — | 199.8s | 0 | FAIL |
+
+12/24 四個非 `ok` 輪次明細：
+- **0930 `partial`**（`resolved=101`、`wall=199.82s`）：b1(40) a1 timeout → a2 38.3s｜b2(40) a1 timeout → a2 12.9s｜b3(21) a1 5.9s（`warm()` 約耗 45s）。
+- **1000 `failed`**（`resolved=0`、`wall=9.48s`）：全部 6 次嘗試皆 `RemoteDisconnected`（`warm()` 靜默失敗導致 CookieJar 為空）。
+- **1030 `partial`**（`resolved=101`、`wall=138.69s`）：b1(40) a1 18.7s｜b2(40) a1 28.1s｜b3(21) a1 timeout → a2 9.8s（`warm()` 約耗 32s）。
+- **1300 `partial`**（`resolved=61`、`wall=174.66s`）：b1(40) a1 22.8s｜b2(40) a1/a2 皆 timeout｜b3(21) a1 timeout → a2 6.2s。
+
+12/24 批次大小與耗時對照：
+- Batch 1（40 檔）：平均 15.5s（max 38.3s）
+- Batch 2（40 檔）：平均 26.7s（max 44.4s＋雙逾時）
+- Batch 3（21 檔）：平均 6.1s（max 11.5s）
+
+### 診斷與本次修正（2026-12-25）
+
+1. **`batch_failed` 誤判 bug**（`nextick/jobs/snapshot_job.py`）：原程式 `any(b.get("error") for b in meta)` 只要第 1 次失敗就會把整輪判為 `partial`，即便第 2 次重試成功且 101 檔全取得（如 12/24 0930、1030）。改為 `has_failed_batch(meta)`，僅在某批重試後仍失敗（下一筆不是該批的後續重試）時才標 `partial`，與 docstring 及 Spec §5.4 一致；於 `tests/test_snapshot_job.py` 補回歸測試（`FakeMisAdapter` 補 `retry_ok_batches`）。
+2. **`Fetcher.warm()` 加固**（`nextick/adapters/mis.py`）：原本共用完整批次 timeout（45s）且失敗靜默略過不重試，既可能單獨燒掉 32–45s，也可能留下空 CookieJar 導致後續 6 次嘗試全 `RemoteDisconnected`。改為專用短逾時 `WARM_TIMEOUT=12` 秒（不超過 `timeout`）、失敗重試 1 次（間隔 `WARM_PAUSE=1.0` 秒，403/429 立即拋 `MisBlocked`，守規則 5）、回傳 `bool` 並記錄 `last_warm_error`；`snapshot_job` 若遇 `warm()` 仍失敗即記錄 `mis_warm` 進 `run.errors`（fail-visible）。於 `tests/test_mis.py` 補 `TestWarm` 測試。
+3. **順手修正日期相依測試**（`tests/test_api.py`）：`test_bars_30m_from_snapshots` 與 `test_indicators_endpoint` 原以固定 `TRADING_DATE=20261215` 搭配真實 `now_tpe()`，2026-12-25 起滿 10 天超出 API 回看視窗而失敗；改為 `monkeypatch.setattr("nextick.api.app.now_tpe", lambda: NOW)` 保持決定性。
+4. **部署參數調整（待使用者於 Cloud Shell 執行）**：重部署 `nextick-snapshot` 並設定 `NEXTICK_MIS_BATCH=20,NEXTICK_MIS_TIMEOUT=30`（仍守 §4.1 紅線：每批 ≤40、間隔 ≥1s、重試 ≤1 次），生效後連續 2 個交易日再以 `tools/acceptance.py` 驗收。
+

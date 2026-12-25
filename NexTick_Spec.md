@@ -69,8 +69,8 @@ NexTick 是**獨立專案**（repo：[Galen-Chu/Nextick](https://github.com/Gale
 
 - **端點**：`GET https://mis.twse.com.tw/stock/api/getStockInfo.jsp`
 - **參數**：`ex_ch=tse_2330.tw|otc_3081.tw|…`（上市 `tse_`、上櫃 `otc_`，以 `|` 串接）、`json=1`、`delay=0`、`_=<毫秒時間戳>`
-- **前置**：先 GET `https://mis.twse.com.tw/stock/index.jsp` 取 cookie；請求帶 `Referer` 為該頁、一般瀏覽器 User-Agent
-- **節流參數**：批次 40、批次間隔 1 秒、逾時 30 秒、重試 1 次（逾時 2026-12-18 由 15 秒調為 30 秒，見 §10 地雷 8）
+- **前置**：先 GET `https://mis.twse.com.tw/stock/index.jsp` 取 cookie（專用短逾時 12 秒、失敗重試 1 次、403/429 立即停，見 §10 地雷 11）；請求帶 `Referer` 為該頁、一般瀏覽器 User-Agent
+- **節流參數**：批次 40（上限；實務可調小如 20）、批次間隔 1 秒、逾時 30 秒、重試 1 次（逾時 2026-12-18 由 15 秒調為 30 秒，見 §10 地雷 8、11）
 - **上市/上櫃判斷**：新代號第一次出現時，`tse_` 與 `otc_` 都問一次，以回應的 `ex` 欄位為準並存起來
 - **欄位對應**
 
@@ -486,6 +486,7 @@ FR-07 的量比數值需快照史滿 20 交易日後才有（如實顯示未就�
 8. **Cloud Run Job 連 MIS 比 Cloud Shell 慢很多**：關卡 1（Cloud Shell）每批 2–3 秒；2026-12-16／17 Cloud Run Job 全成功的輪次也要 31–50 秒、每批十幾秒，逼近 15 秒逾時而整批失敗。逾時 30 秒、每輪上限 120 秒；不可用加大並行或換 IP 規避（規則 5）。
 9. **抓取失敗不可當休市**：交易日判斷要用全部有回應的資料；零筆資料 = `failed`。舊版只看第一批，誤判休市讓失敗被藏成 ✔。
 10. **部署（2026-12-15／16 Cloud Shell 實測）**：新專案的 Compute 預設服務帳戶沒有編輯者角色，需授 `roles/run.builder`（`--source` 建置）與 `roles/datastore.user`（執行期 Firestore）；gcloud 旗標值以 `-` 開頭要寫 `--args=-m,…`；env 值含逗號（多個 email）要用 `^;^` 分隔語法。三者已寫進 `deploy/` 腳本。
+11. **`warm()` 不可共用長逾時或靜默失敗，且單批 40 檔在尖峰偏慢（2026-12-23／24 實測）**：`Fetcher.warm()` 原本共用批次 timeout（45 秒）且失敗不重試，12/24 兩輪耗掉 32–45 秒、10:00 輪疑無 cookie 致 6 次全 `RemoteDisconnected`；已改專用短逾時 12 秒＋失敗重試 1 次（403/429 立即停）＋失敗記 `mis_warm`。另 12/24 40 檔批次平均 15.5–26.7 秒（含雙逾時），21 檔批次平均僅 6.1 秒，故雲端 Job 改設 `NEXTICK_MIS_BATCH=20,NEXTICK_MIS_TIMEOUT=30`（仍守 ≤40 檔紅線）。
 
 ---
 
@@ -541,6 +542,7 @@ FR-07 的量比數值需快照史滿 20 交易日後才有（如實顯示未就�
 | 2026-12-18 | 歷史日 K 回補（branch `phase4/backfill`） | `backfill_job`（手動一次性）：上市 TWSE `STOCK_DAY`／上櫃 TPEX `tradingStock` 個股月表 → `bars.append_many` 整批 upsert（每檔 1 讀 1 寫）。來源端點與參數逐項實測釘住（§4.4）：TPEX 舊 st41 已 404、新端點**月份由 `date`（西元月首日）控制且 `d` 必須並存**（只給 d 回當月、只給 date 參數錯誤）、上櫃量為張數需 ×1000。禮儀：間隔 ≥1 秒、退避 20 秒重試 ≤2、連續失敗停該來源（TWSE 307 封鎖頁教訓）；當日列不寫入（eod 擁有今天）；市場別缺的代號跳過。誠實邊界：回測/趨勢即刻有史，FR-10 命中率不事後偽造。217 測試全過。（補記：本輪兩個 commit 曾誤落在本地 main，即時以 branch 標記＋reset 復原，main 未受影響、未 push 過錯誤狀態） |
 | 2026-12-18 | 大盤與籌碼頁（branch `phase4/market`） | eod_job 步驟 6＝`jobs/market_update.py`（best-effort、間隔 ≥1 秒）：加權指數日 K（MI_5MINS_HIST＋FMTQIK 月表，當月＋缺漏前月）與 32 類股（MI_INDEX IND＋BFIAMU）累積 GCS `market/*.json`；籌碼（T86 回看 ≤5 天／MI_MARGN／TAIFEX TX 淨 OI 與 P/C——日期取自資料列／MI_INDEX ALL 漲跌家數）各子項自帶資料日期。§5.7 vendor 複製 TASK-Schedule `twse_history.py`（解析器＋32 類股常數）與 `chips.py`（五個籌碼解析），fixtures 為 2026-12-18 實擷（PINNED）。API `/api/market`＋前端「大盤」tab（指數＋六票趨勢等指標重用 daily_indicators、籌碼卡、類股表——歷史不足如實 —）。九個端點全部逐項實測釘住（§4.4）。239 測試全過 |
 | 2026-12-18 | 階段 4 收尾輪：四項優化（branch `phase4/polish`） | ①大盤 K 線圖：`/api/market?series=1`（`taiex_series`：OHLC＋成交值＋MA20/60 尾端 180 根）＋大盤頁 candles 疊圖（與個股頁同 MA 定義）。②類股龍頭 KD 時機：vendor 複製 `leaders_from_openapi`（twse_history）與 `leader_timing`（analysis.py `_leader_timing` 更名，其餘逐字）；market_update 加 leaders 步驟——`market/leaders.json` 月更（t187ap03_L×STOCK_DAY_ALL 市值最大，**≥30 類才採用、不 fallback 內建名單**）、`market/leader_bars.json` 每日自 STOCK_DAY_ALL 追加（日期取 row 的 Date、冪等、留 130 日；週末跳過）；sectors_panel 每列附 leader.timing。③Gemini 摘要增強：market 步驟提前到 report 之前，facts（大盤漲跌/成交值/廣度/外資投信/TX OI/P/C——只含實得子項）餵 prompt 與樣板（`market_fact_lines`）。④穩健性：前端 ErrorBoundary（lazy chunk 載入失敗→重新載入按鈕）＋API 安全標頭 middleware（nosniff/DENY/Referrer-Policy/CSP frame-ancestors）。t187ap03_L 與 STOCK_DAY_ALL 欄位以實擷釘住（§4.4，fixtures `mkt_t187`/`mkt_stockdayall`）；另修 sectors_panel 單元素值 IndexError 潛在 bug、verify_kit 子程序在 Windows 管線下 cp950 編不了「✗」（補 PYTHONIOENCODING=utf-8）。256 測試全過 |
+| 2026-12-25 | 階段 1 第三次驗收（未通過）與穩定性修正 | `NEXTICK_MIS_TIMEOUT=45,BATCH=40` 兩日實測：12/23 10/10 ok（101/101、max 78.1s、0 blocked → 首次單日 PASS），12/24 6/10 ok（max 199.8s、0 blocked → FAIL；批次耗時 40 檔 avg 15.5–26.7s vs 21 檔 6.1s）。修正三項：① `snapshot_job.has_failed_batch()` 僅在批次重試後仍失敗才判 `partial`，不再把第 2 次重試成功（101/101）誤標 `partial`；② `mis.Fetcher.warm()` 改專用短逾時 12 秒（`WARM_TIMEOUT`）＋失敗重試 1 次（間隔 1 秒；403/429 立即拋 `MisBlocked`）＋失敗記 `mis_warm`，避免單次燒掉 45 秒或靜默無 cookie 引發 `RemoteDisconnected`（§4.1、§10 地雷 11）；③ 補齊 `tests/test_api.py` 兩支日期相依測試的 `now_tpe` 釘住。待於 Cloud Shell 重部署 `nextick-snapshot` 並改設 `NEXTICK_MIS_BATCH=20,NEXTICK_MIS_TIMEOUT=30`（仍守 §4.1 紅線）後再連續 2 個交易日重驗（詳見 `docs/HISTORY.md`）。270 測試全過 |
 
 ---
 
