@@ -11,7 +11,7 @@
 階段 3（模型評估面板、題材摘要、基本面估值＋月營收、TASK-Schedule 日報連結、指標切換）與
 階段 4（量能異常、策略回測、前端切割、歷史日 K 回補、大盤與籌碼頁，收尾輪：大盤 K 線、
 類股龍頭 KD 時機、摘要納入市場事實、ErrorBoundary 與安全標頭）開發完成、離線測試全過，
-實機驗收延後集中補（清單見 `docs/PLAN.md`）。
+實機驗收尚未通過，現況與清單見 `docs/PLAN.md`。
 
 ## 文件
 
@@ -46,7 +46,8 @@ npm install && npm run build      # 建置前端；npm run dev 可代理 /api �
 `NEXTICK_ALLOWED_EMAILS`、`NEXTICK_GCP_PROJECT`、`NEXTICK_DATA_DIR`（預設 `data/`）、
 `NEXTICK_GEMINI_KEY`／`NEXTICK_GEMINI_MODEL`（選配：題材摘要，見「Gemini 題材摘要」）、
 `NEXTICK_DRIVE_FOLDER_ID`／`NEXTICK_DRIVE_IMPERSONATE`（選配：日報連結，見「TASK-Schedule 日報連結」）、
-`NEXTICK_BACKFILL_MONTHS`／`NEXTICK_BACKFILL_PAUSE`（選配：歷史日 K 回補，見「歷史日 K 回補」）。
+`NEXTICK_BACKFILL_MONTHS`／`NEXTICK_BACKFILL_PAUSE`（選配：歷史日 K 回補，見「歷史日 K 回補」）、
+`NEXTICK_MIS_BATCH`／`NEXTICK_MIS_TIMEOUT`／`NEXTICK_MIS_BUDGET`（盤中抓取：每批檔數、逾時秒數、單輪上限秒數）。
 
 ## 部署（Cloud Shell）
 
@@ -118,8 +119,8 @@ gcloud run jobs update nextick-eod --region $REGION \
   --update-env-vars NEXTICK_GEMINI_MODEL=gemini-2.5-flash
 ```
 
-> `deploy_jobs.sh` 以 `--set-env-vars` 整組設定——之後重跑部署腳本會清掉手動設的 key，
-> 需再執行上面指令補回（或把 key 加進腳本的 `COMMON_ENV`）。
+> `deploy_jobs.sh` 以 `--update-env-vars` 合併設定，重跑部署腳本會保留手動設的 key。
+> 不要改用 `--set-env-vars`：它會清掉其他變數（2026-12-22 事故，見 `docs/HISTORY.md`）。
 
 ### TASK-Schedule 日報連結（選配，FR-11）
 
@@ -146,7 +147,7 @@ eod_job 每日以 Drive API 取**資料夾內最近修改檔案**的名稱與連
    ```
 
 未設定或任何步驟失敗 → 模型頁如實顯示「未取得」，不影響 eod 執行。
-與 Gemini key 同：`deploy_jobs.sh` 重跑會清掉手動設的變數，需重設（或加進腳本 `COMMON_ENV`）。
+與 Gemini key 同：重跑 `deploy_jobs.sh` 會保留這些變數。
 
 ### 歷史日 K 回補（選配，一次性手動）
 
