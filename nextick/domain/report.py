@@ -60,7 +60,7 @@ def template_summary(themes: list[dict], date: str, market: dict | None = None) 
 
 
 def _prompt(themes: list[dict], date: str, market: dict | None = None) -> str:
-    lines = [f"{date} 台股收盤後，15 個題材的等權平均漲跌幅（官方收盤價）："]
+    lines = [f"{date} 台股收盤後，{len(themes)} 個題材的等權平均漲跌幅："]
     for t in sorted(themes, key=lambda x: x.get("avg_change_pct") or 0, reverse=True):
         pct = t.get("avg_change_pct")
         if pct is not None:

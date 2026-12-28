@@ -27,7 +27,7 @@ TPX_ROWS = [
 class TestTwseOpenapi:
     def test_parse_daily(self):
         out = twse_openapi.fetch_daily(fetch=lambda url: (TWSE_ROWS, 0.1))
-        assert out["2330"] == {"name": "台積電", "open": 1078.0, "high": 1090.0,
+        assert out["2330"] == {"date": None, "name": "台積電", "open": 1078.0, "high": 1090.0,
                                "low": 1075.0, "close": 1085.0, "volume": 54321.0}
         assert out["0056"]["close"] is None        # "--" → None（保留代號供核對）
         assert out["1605"]["close"] == 16.85
@@ -139,3 +139,17 @@ class TestBars:
         assert len(bars.load("2330")) == 2
         assert len(bars.load("2330", limit=1)) == 1
         assert bars.load("2330", limit=1)[0]["date"] == "20261216"
+
+
+class TestRowDate:
+    """兩個端點每列都有民國日期（2026-12-28 實測 "1151224"），用來核對是不是今天的收盤。"""
+
+    def test_twse_and_tpex_dates(self):
+        twse = twse_openapi.fetch_daily(fetch=lambda url: ([{**TWSE_ROWS[0], "Date": "1151224"}], 0.1))
+        tpex = tpex_openapi.fetch_daily(fetch=lambda url: ([{**TPX_ROWS[0], "Date": "1151224"}], 0.1))
+        assert twse["2330"]["date"] == tpex["3081"]["date"] == "20261224"
+
+    def test_missing_or_bad_date_is_none(self):
+        for bad in ({}, {"Date": ""}, {"Date": "x"}, {"Date": "1151399"}):
+            out = twse_openapi.fetch_daily(fetch=lambda url: ([{**TWSE_ROWS[0], "Date": None, **bad}], 0.1))
+            assert out["2330"]["date"] is None

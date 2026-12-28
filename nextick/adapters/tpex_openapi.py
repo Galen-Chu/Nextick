@@ -6,7 +6,7 @@
 """
 from __future__ import annotations
 
-from nextick.adapters.base import http_get_json, to_float
+from nextick.adapters.base import http_get_json, roc_compact_to_ymd, to_float
 from nextick.adapters.twse_openapi import revenue_rows_to_map
 
 MAINBOARD_QUOTES = "https://www.tpex.org.tw/openapi/v1/tpex_mainboard_quotes"
@@ -30,7 +30,7 @@ def _pick(row: dict, keys: tuple[str, ...]):
 
 
 def fetch_daily(fetch=http_get_json, url: str = MAINBOARD_QUOTES) -> dict[str, dict]:
-    """回傳 {代號: {name, open, high, low, close, volume}}（全上櫃）。"""
+    """回傳 {代號: {date, name, open, high, low, close, volume}}（全上櫃）。"""
     data, _ = fetch(url)
     rows = data if isinstance(data, list) else []
     out: dict[str, dict] = {}
@@ -40,7 +40,8 @@ def fetch_daily(fetch=http_get_json, url: str = MAINBOARD_QUOTES) -> dict[str, d
         code = str(r.get(CODE_FIELD) or "").strip()
         if not code:
             continue
-        out[code] = {"name": r.get("CompanyName") or r.get("Name")}
+        out[code] = {"date": roc_compact_to_ymd(r.get("Date")),
+                     "name": r.get("CompanyName") or r.get("Name")}
         for field, keys in PRICE_CANDIDATES.items():
             out[code][field] = _pick(r, keys)
     return out

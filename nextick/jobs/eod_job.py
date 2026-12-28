@@ -20,7 +20,9 @@
 
 交易日判斷：以「今日有快照」為準——latest 日期非今日 → `skipped_closed`
 （當日 snapshot 全失敗也會走到這裡，失敗已在 system_runs 留痕，fail-visible）。
-狀態：`ok`（兩來源成功且有官方收盤）、`partial`（一個來源失敗）、`failed`
+來源日期核對（§10 地雷 14）：每列的資料日期必須是今天才算「官方收盤」。來源還沒出版
+今天的檔案時，舊資料只補進它自己日期的日 K，不覆蓋顯示價、不產生今日預測。
+狀態：`ok`（兩來源成功且有官方收盤）、`partial`（一個來源失敗或尚未出版）、`failed`
 （兩來源皆失敗、或一筆官方收盤都沒有）、`skipped_closed`。結束碼同 §5.4。
 
 執行：python -m nextick.jobs.eod_job
@@ -94,7 +96,12 @@ def run_eod(settings: Settings | None = None, twse_fetch=None, tpex_fetch=None,
     for name, fetch in (("twse", twse_fetch), ("tpex", tpex_fetch)):
         try:
             rows = fetch()
-            sources[name] = {"ok": True, "codes": len(rows)}
+            data_date = max((r["date"] for r in rows.values() if r.get("date")), default=None)
+            sources[name] = {"ok": True, "codes": len(rows), "data_date": data_date}
+            if rows and data_date != date:
+                sources[name]["stale"] = True
+                run["errors"].append({"step": name, "error":
+                                      f"來源資料日期為 {data_date or '不明'}，不是今天（{date}）→ 不當成今日收盤"})
             daily.update(rows)
         except HttpError as e:
             sources[name] = {"ok": False, "status": e.status, "error": str(e)}
@@ -133,27 +140,29 @@ def run_eod(settings: Settings | None = None, twse_fetch=None, tpex_fetch=None,
     official = 0
     for code, q in quotes.items():
         bar = daily.get(code)
-        if bar and bar.get("close") is not None:
+        if bar and bar.get("date") == date and bar.get("close") is not None:
             q["price"] = bar["close"]
             q["price_kind"] = "official_close"
             prev_close = q.get("prev_close")
             if prev_close:
                 q["change_pct"] = round((bar["close"] - prev_close) / prev_close * 100, 2)
             official += 1
-    if official == 0:
+    stale = any(s.get("stale") for s in sources.values())
+    if official == 0 and not stale:
         run["errors"].append({"step": "eod", "error": "觀察清單一筆官方收盤都沒有"})
         return finish(status="failed", official=0, bars=0, inactive_count=len(inactive),
                       inactive=inactive, sources=sources)
-    latest = {**latest, "quotes": quotes,
-              "eod": {"date": date, "applied_at": now.isoformat(),
-                      "official_count": official, "sources": sources}}
-    repo.save_latest(latest)
+    if official:
+        latest = {**latest, "quotes": quotes,
+                  "eod": {"date": date, "applied_at": now.isoformat(),
+                          "official_count": official, "sources": sources}}
+        repo.save_latest(latest)
 
     written = 0
     for code in codes:
         bar = daily.get(code)
-        if bar and bar.get("close") is not None:
-            bars.append(code, {"date": date, "open": bar["open"], "high": bar["high"],
+        if bar and bar.get("date") and bar.get("close") is not None:
+            bars.append(code, {"date": bar["date"], "open": bar["open"], "high": bar["high"],
                                "low": bar["low"], "close": bar["close"],
                                "volume": bar["volume"]})
             written += 1
@@ -167,13 +176,16 @@ def run_eod(settings: Settings | None = None, twse_fetch=None, tpex_fetch=None,
         hist = bars.load(code)
         if not hist:
             continue
-        indicators_doc["codes"][code] = daily_indicators(hist)
+        indicators_doc["codes"][code] = {**daily_indicators(hist), "bar_date": hist[-1]["date"]}
+        if hist[-1]["date"] != date:
+            continue   # 還沒有今天的收盤：不能拿舊資料當今天的預測
         pred = baseline_predict(hist)
         predictions_doc["predictions"][code] = pred
         if pred.get("direction") is not None:
             ready += 1
     repo.save_indicators(date, indicators_doc)
-    repo.save_predictions(date, predictions_doc)
+    if predictions_doc["predictions"]:
+        repo.save_predictions(date, predictions_doc)
 
     # 警示評估（FR-08：RSI／KD 交叉等盤後種類）
     rules = [r for r in repo.load_rules()
@@ -184,7 +196,7 @@ def run_eod(settings: Settings | None = None, twse_fetch=None, tpex_fetch=None,
         names = {c: q.get("name") for c, q in (latest.get("quotes") or {}).items()}
         for rule in rules:
             ind = indicators_doc["codes"].get(rule.get("code") or "")
-            if ind and evaluate_eod_rule(rule, ind):
+            if ind and ind["bar_date"] == date and evaluate_eod_rule(rule, ind):
                 val = ((ind.get("rsi14") if rule["kind"].startswith("rsi")
                         else (ind.get("kd") or {}).get("k")))
                 ev = triggered_event(rule, rule["code"], names.get(rule["code"]), val,
@@ -256,7 +268,12 @@ def run_eod(settings: Settings | None = None, twse_fetch=None, tpex_fetch=None,
         repo.save_fundamentals(date, {"date": date, "generated_at": now.isoformat(),
                                       "codes": merged})
 
-    status = "partial" if any(not s.get("ok") for s in sources.values()) else "ok"
+    if official == 0:
+        status = "failed"
+    elif stale or any(not s.get("ok") for s in sources.values()):
+        status = "partial"
+    else:
+        status = "ok"
     return finish(status=status, official=official, bars=written,
                   indicators=len(indicators_doc["codes"]), predictions_ready=ready,
                   inactive_count=len(inactive), inactive=inactive, sources=sources,

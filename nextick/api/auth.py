@@ -31,7 +31,7 @@ def build_auth(settings: Settings):
     from google.auth.transport.requests import Request as GoogleRequest
     from google.oauth2 import id_token
 
-    async def google_auth(authorization: str = Header(default="")) -> str:
+    def google_auth(authorization: str = Header(default="")) -> str:
         if not authorization.startswith("Bearer "):
             raise HTTPException(401, "缺少 Bearer ID token")
         token = authorization[len("Bearer "):]

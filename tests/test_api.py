@@ -207,6 +207,34 @@ class TestPhase2Api:
         assert points[0]["price"] is not None
         assert points[0]["t"].startswith("20261215T10:30")
 
+    def test_bars_30m_volume_restarts_each_day(self, seeded, monkeypatch):
+        monkeypatch.setattr("nextick.api.app.now_tpe", lambda: NOW)
+        app, repo = seeded
+
+        def slot(date, hhmm, vol, kind="last"):
+            repo.save_snapshot(date, hhmm, {"date": date, "slot": hhmm, "quotes": {
+                "2454": {"price": 10.0, "price_kind": kind, "cum_volume_lots": vol}}})
+
+        slot("20261213", "1330", 50000)
+        slot("20261214", "0900", 50000, kind="stale")   # 沿用前一天的報價：不是今天的量
+        slot("20261214", "0930", 1200)
+        slot("20261214", "1000", 3000)
+        with TestClient(app) as c:
+            pts = c.get("/api/securities/2454/bars?interval=30m&days=3").json()["points"]
+        got = {p["t"][:14]: p["volume"] for p in pts}
+        assert got["20261213T13:30"] == 50000
+        assert got["20261214T09:00"] is None
+        assert got["20261214T09:30"] == 1200 and got["20261214T10:00"] == 1800
+
+    def test_slow_storage_does_not_block_other_requests(self, seeded):
+        """讀取儲存層的端點不可佔住事件迴圈（服務只有一個執行個體）。"""
+        import inspect
+        app, _ = seeded
+        blocking = [r.path for r in app.routes if getattr(r, "path", "").startswith("/api/")
+                    and r.path not in ("/api/health", "/api/config")
+                    and inspect.iscoroutinefunction(r.endpoint)]
+        assert blocking == []
+
     def test_bars_bad_interval_400(self, seeded):
         app, _ = seeded
         with TestClient(app) as c:
@@ -251,6 +279,21 @@ class TestPhase2Api:
             assert c.post("/api/alerts/rules",
                           json={"code": "2330", "kind": "price_above",
                                 "value": "x"}).status_code == 400
+
+    def test_alert_rule_rejects_values_that_break_the_list(self, seeded):
+        """nan／inf 存進去後規則清單無法序列化，整頁會一直 500；代號須在觀察清單內。"""
+        app, _ = seeded
+        with TestClient(app) as c:
+            for value in ("nan", "inf", "-inf"):
+                assert c.post("/api/alerts/rules", json={"code": "2330", "kind": "price_above",
+                                                         "value": value}).status_code == 400
+            for code in ("", "9999"):
+                assert c.post("/api/alerts/rules", json={"code": code, "kind": "price_above",
+                                                         "value": 1}).status_code == 400
+            rid = c.post("/api/alerts/rules", json={"code": "2330", "kind": "price_above",
+                                                    "value": 1}).json()["id"]
+            assert c.put(f"/api/alerts/rules/{rid}", json={"value": "nan"}).status_code == 400
+            assert c.get("/api/alerts/rules").json()["rules"][0]["value"] == 1
 
     def test_alert_events_since(self, seeded):
         app, repo = seeded

@@ -227,7 +227,7 @@ export default function StockPage({ code, quote, onBack }: Props) {
         圖表：TradingView lightweight-charts。
       </p>
 
-      <h2 className="section-title">日線指標（最近盤後{ind?.date ? `，${ind.date}` : ''}）</h2>
+      <h2 className="section-title">日線指標（最近盤後{ind?.date ? `，${ind.bar_date ?? ind.date}` : ''}）</h2>
       {!ind || !ind.ready ? (
         <p className="dim">指標待 eod_job 累積日 K 後出現（趨勢判定需 ≥65 個交易日）。</p>
       ) : (

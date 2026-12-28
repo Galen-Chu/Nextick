@@ -12,9 +12,11 @@
 **下一步（使用者，Cloud Shell）**：
 
 1. `git pull && bash deploy/deploy_jobs.sh nextick-517806`：套用 12/28 盤中實測後的修正（每批 21 檔、新首頁網址）。盤後執行，不必另外執行 `jobs update`。
-2. `bash deploy/deploy_service.sh` 重新部署網站（echarts 更新、系統頁說明），用法見 README。
+2. `bash deploy/deploy_service.sh nextick-517806 asia-east1 <允許登入的 email>` 重新部署網站（email 必填；用法見 README）。
 3. 部署後連續 2 個完整交易日，執行 `python3 tools/acceptance.py nextick-517806`；未通過時用 `tools/diagnose.py` 看批次錯誤。
 4. 階段 1 通過後，依「延後的實機驗收清單」第 4–7 項驗收階段 2–4。
+
+5. **盤後收盤日期**（Spec §10 地雷 14）：確認 14:40 時官方檔案是否已是當日；若否，決定當日來源或執行時間。確認後重跑一次 `backfill_job` 修正 12/21 起可能錯位的日 K。
 
 **等資料累積**：量比與龍頭 KD 約需 20 個交易日，模型命中率近 20／60 日同理；沒有數值時如實顯示待補。
 **待使用者決定**：各題材目標比重（Spec §11）。
