@@ -6,12 +6,13 @@
 - 命中 = 預測方向 == 實際方向（flat 是獨立類別，非「不漲即中」）。
 - 兩個基準（§6）：b_repeat＝「明天同今天方向」（以 D 對前一 bar 的方向當預測）、
   b_up＝「永遠猜上漲」。基準在**同一評估集合**上計算，公平比較。
-- 顯著優於基準（關卡 3 的上主畫面門檻）：樣本 ≥20 且命中率 ≥ max(兩基準)＋5 個百分點。
+- 近 20／60 是**交易日**：一天就有上百檔預測，同一天的結果高度相關，用筆數算等於只看一天。
+- 顯著優於基準（關卡 3 的上主畫面門檻）：≥20 個交易日且命中率 ≥ max(兩基準)＋5 個百分點。
 """
 from __future__ import annotations
 
 DIRECTIONS = ("up", "down", "flat")
-MIN_SAMPLE = 20
+MIN_DAYS = 20
 SIGNIFICANT_PP = 0.05
 
 
@@ -62,7 +63,8 @@ def evaluate_predictions(prediction_docs: dict[str, dict], bars_by_code: dict[st
         return sum(1 for r in recs if r[key_pred] == r["actual"]) / len(recs)
 
     def _window(recs: list[dict], n: int) -> list[dict]:
-        return sorted(recs, key=lambda r: r["date"])[-n:] if n else recs
+        recent = set(sorted({r["date"] for r in recs})[-n:])
+        return [r for r in recs if r["date"] in recent]
 
     overall = _rate(records, "pred")
     b_repeat = _rate([r for r in records if r["repeat"] in DIRECTIONS], "repeat")
@@ -76,14 +78,15 @@ def evaluate_predictions(prediction_docs: dict[str, dict], bars_by_code: dict[st
                           "hit_rate_20": _rate(_window(recs, 20), "pred"),
                           "n_20": len(_window(recs, 20))})
 
+    n_days = len({r["date"] for r in records})
     verdict = "insufficient"
-    if overall is not None and len(records) >= MIN_SAMPLE and b_repeat is not None:
+    if overall is not None and n_days >= MIN_DAYS and b_repeat is not None:
         base = max(b_repeat, b_up)
         verdict = "above_baseline" if overall >= base + SIGNIFICANT_PP else "below_baseline"
 
     return {
         "model": "baseline_v1",
-        "n": len(records),
+        "n": len(records), "n_days": n_days,
         "hit_rate": overall,
         "hit_rate_20": _rate(_window(records, 20), "pred"),
         "hit_rate_60": _rate(_window(records, 60), "pred"),

@@ -9,7 +9,7 @@ interface CodeEval {
 }
 
 interface Evaluation {
-  model: string; n: number;
+  model: string; n: number; n_days: number;
   hit_rate: number | null; hit_rate_20: number | null; hit_rate_60: number | null;
   baseline_repeat: number | null; baseline_always_up: number | null;
   verdict: string; verdict_label: string;
@@ -53,16 +53,16 @@ export default function ModelPage({ watchlist }: { watchlist: Watchlist | null }
     <section>
       <LoadError items={[['模型評估', evS], ['題材摘要', reportS], ['最近預測', predsS]]} />
       <div className="stat-row">
-        <div className="stat"><div className="num sm">{ev ? pct(ev.hit_rate) : '—'}</div><div>整體命中率（{ev?.n ?? 0} 筆）</div></div>
-        <div className="stat"><div className="num sm">{ev ? pct(ev.hit_rate_20) : '—'}</div><div>近 20 筆</div></div>
-        <div className="stat"><div className="num sm">{ev ? pct(ev.hit_rate_60) : '—'}</div><div>近 60 筆</div></div>
+        <div className="stat"><div className="num sm">{ev ? pct(ev.hit_rate) : '—'}</div><div>整體命中率（{ev?.n_days ?? 0} 日、{ev?.n ?? 0} 筆）</div></div>
+        <div className="stat"><div className="num sm">{ev ? pct(ev.hit_rate_20) : '—'}</div><div>近 20 個交易日</div></div>
+        <div className="stat"><div className="num sm">{ev ? pct(ev.hit_rate_60) : '—'}</div><div>近 60 個交易日</div></div>
         <div className="stat"><div className="num sm">{ev ? pct(ev.baseline_repeat) : '—'}</div><div>基準：明天同今天</div></div>
         <div className="stat"><div className="num sm">{ev ? pct(ev.baseline_always_up) : '—'}</div><div>基準：永遠猜漲</div></div>
         <div className="stat wide">
           <span className={`tag ${ev?.verdict === 'above_baseline' ? 'ok' : ev?.verdict === 'below_baseline' ? 'bad' : 'dim'}`}>
             {ev?.verdict_label ?? '—'}
           </span>
-          {'　'}顯著優於基準＝樣本 ≥20 且命中率高出兩基準最大值 5 個百分點（關卡 3：未達門檻前預測只顯示在本頁，不上主畫面）。
+          {'　'}顯著優於基準＝累積 ≥20 個交易日且命中率高出兩基準最大值 5 個百分點（關卡 3：未達門檻前預測只顯示在本頁，不上主畫面）。
         </div>
       </div>
 
@@ -98,7 +98,7 @@ export default function ModelPage({ watchlist }: { watchlist: Watchlist | null }
       <div className="table-wrap">
         <table>
           <thead>
-            <tr><th>代號</th><th>名稱</th><th>樣本</th><th>命中率</th><th>近 20 筆</th></tr>
+            <tr><th>代號</th><th>名稱</th><th>樣本</th><th>命中率</th><th>近 20 日</th></tr>
           </thead>
           <tbody>
             {(ev?.codes ?? []).slice().sort((a, b) => (b.hit_rate ?? -1) - (a.hit_rate ?? -1)).map((c) => (

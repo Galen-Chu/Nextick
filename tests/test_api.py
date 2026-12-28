@@ -404,3 +404,13 @@ class TestPhase3Api:
         assert doc["horizon"] == 20 and doc["all"]["n"] > 0
         assert all(k in doc for k in ("bull", "range", "bear"))
         assert empty.json().get("empty") is True
+
+
+class TestLateNotice:
+    def test_latest_reports_missing_round(self, seeded, monkeypatch):
+        app, _ = seeded                                   # 只有 10:30 那輪
+        with TestClient(app) as c:
+            monkeypatch.setattr("nextick.api.app.now_tpe", lambda: NOW.replace(minute=35))
+            assert c.get("/api/latest").json()["late"] is None
+            monkeypatch.setattr("nextick.api.app.now_tpe", lambda: NOW.replace(hour=11, minute=15))
+            assert c.get("/api/latest").json()["late"]["slot"] == "1100"

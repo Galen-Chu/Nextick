@@ -3,7 +3,7 @@
 規則（依序取第一個有值者，並記錄 price_kind）：
   1. z  → last（成交價；只有此欄位會更新 last_trade_price）
   2. pz → prev_trade（前一筆成交）
-  3. b/a 第一檔���間值 → mid_quote（報價推估）
+  3. b/a 第一檔中間值 → mid_quote（報價推估）
   4. 單邊報價 → one_side_quote（報價推估）
   5. 盤中都沒有 → 沿用上一次快照 → stale（job 層處理，見 carry_stale）
   盤後官方收盤覆蓋 → official_close（階段 2 eod_job）。

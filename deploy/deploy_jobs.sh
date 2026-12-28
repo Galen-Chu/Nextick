@@ -24,9 +24,14 @@ gcloud run jobs deploy nextick-snapshot \
   --update-env-vars "$SNAPSHOT_ENV" \
   --command python --args=-m,nextick.jobs.snapshot_job
 
+# 兩個 Job 用同一個映像：沿用剛建好的，不重複建置（省時間與映像儲存空間）；讀不到時才從原始碼建
+IMAGE=$(gcloud run jobs describe nextick-snapshot --region "$REGION" --project "$PROJECT" \
+  --format 'value(spec.template.spec.template.spec.containers[0].image)' 2>/dev/null || true)
+if [ -n "$IMAGE" ]; then EOD_SRC=(--image "$IMAGE"); else EOD_SRC=(--source .); fi
+
 echo "→ 部署 nextick-eod Job（14:40 盤後：官方收盤覆蓋、日 K、代號核對）…"
 gcloud run jobs deploy nextick-eod \
-  --source . \
+  "${EOD_SRC[@]}" \
   --region "$REGION" \
   --project "$PROJECT" \
   --task-timeout 10m \
@@ -44,5 +49,7 @@ else
   echo "→ 立即執行一次 snapshot 驗證（非盤中會回 skipped_closed，屬正常）…"
   gcloud run jobs execute nextick-snapshot --region "$REGION" --project "$PROJECT" --wait
 fi
+
+bash "$(dirname "$0")/image_cleanup.sh" "$PROJECT" "$REGION"
 
 echo "✓ 完成。排程見 deploy/scheduler.sh（含 nextick-eod）"

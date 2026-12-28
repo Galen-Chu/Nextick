@@ -56,6 +56,8 @@ gcloud run deploy nextick \
   --allow-unauthenticated \
   --update-env-vars "$ENV_VARS"
 
+bash "$(dirname "$0")/image_cleanup.sh" "$PROJECT" "$REGION"
+
 echo
 echo "✓ 服務 URL："
 gcloud run services describe nextick --region "$REGION" --project "$PROJECT" \

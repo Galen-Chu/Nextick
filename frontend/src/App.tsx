@@ -156,6 +156,11 @@ export default function App() {
           <button className="ghost" onClick={() => void refreshCore()}>立即重試</button>
         </div>
       )}
+      {latest?.late && !needLogin && !coreError && (
+        <div className="banner warn" role="alert">
+          盤中快照遲到：{latest.late.slot.slice(0, 2)}:{latest.late.slot.slice(2)} 那一輪沒有資料（{latest.late.reason}），畫面是 {fmtDateTime(latest.generated_at)} 的資料。詳見「系統」分頁。
+        </div>
+      )}
       {latest?.empty && (
         <div className="banner info">{latest.reason ?? '尚無快照資料。'}</div>
       )}

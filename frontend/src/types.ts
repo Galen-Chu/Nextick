@@ -40,6 +40,7 @@ export interface Latest {
   date?: string;
   slot?: string;
   generated_at?: string;
+  late?: { slot: string; reason: string } | null;  // 應有的最近一輪沒有快照
   market_open?: boolean;
   run_id?: string;
   quotes?: Record<string, Quote>;

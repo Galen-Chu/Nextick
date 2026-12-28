@@ -149,6 +149,11 @@ def run_snapshot(settings: Settings | None = None, adapter: MisAdapter | None = 
         return run
 
     t0 = time.monotonic()
+    prev_latest = repo.get_latest()
+    if ((prev_latest or {}).get("eod") or {}).get("date") == date:
+        # 盤後才部署時會試跑一次：不可把官方收盤換回盤中報價，也不必再打擾來源
+        log("  今日官方收盤已套用 → 不再抓盤中報價，本輪結束")
+        return finish(status="skipped_closed", resolved=0, priced=0, mis_blocked=0)
     try:
         if adapter.warm() is False:
             err = getattr(getattr(adapter, "fetcher", None), "last_warm_error", None) or "warm failed"
@@ -166,7 +171,6 @@ def run_snapshot(settings: Settings | None = None, adapter: MisAdapter | None = 
                 for c in unresolved:
                     securities.setdefault(c, {})["market"] = "tse"
 
-        prev_latest = repo.get_latest()
         prev_quotes = (prev_latest or {}).get("quotes", {})
         channels = [f"{(securities.get(c) or {}).get('market', 'tse')}_{c}.tw" for c in codes]
 
