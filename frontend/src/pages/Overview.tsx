@@ -97,7 +97,7 @@ export default function Overview({ latest, watchlist, ups, downs, flats, onPickT
         <div className="stat up-bg"><div className="num">{ups}</div><div>上漲</div></div>
         <div className="stat down-bg"><div className="num">{downs}</div><div>下跌</div></div>
         <div className="stat"><div className="num">{flats}</div><div>平盤／待補</div></div>
-        <div className="stat"><div className="num">{priced}/15</div><div>有報價題材</div></div>
+        <div className="stat"><div className="num">{priced}/{watchlist?.themes.length ?? '—'}</div><div>有報價題材</div></div>
         <div className="stat wide">
           大小＝題材檔數，顏色＝平均漲跌幅（紅漲綠跌）。點題材卡片可到觀察清單篩選。
         </div>

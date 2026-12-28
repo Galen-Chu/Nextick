@@ -63,6 +63,7 @@ class TestRunSnapshot:
         run = run_snapshot(settings, adapter=ad, repo=repo, now=NOW, log=lambda *_: None)
         assert run["status"] == "ok"
         assert run["resolved"] == len(watchlist["unique_codes"])
+        assert run["expected"] == len(watchlist["unique_codes"])
         assert run["priced"] == len(watchlist["unique_codes"])  # 無成交者走 mid/單邊報價
         kinds = run["price_kinds"]
         assert kinds.get("last", 0) > 0 and kinds.get("mid_quote", 0) == 1 and kinds.get("one_side_quote", 0) == 1
@@ -70,7 +71,7 @@ class TestRunSnapshot:
         latest = repo.get_latest()
         assert latest["date"] == TRADING_DATE and latest["slot"] == "1030"
         assert len(latest["quotes"]) == len(watchlist["unique_codes"])
-        assert len(latest["themes"]) == 15
+        assert len(latest["themes"]) == len(watchlist["themes"])
         for q in latest["quotes"].values():
             assert q["price_kind"] is not None or q["price"] is None  # 每檔都帶 price_kind（規則 4）
             assert "themes" in q

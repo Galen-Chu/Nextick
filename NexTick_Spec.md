@@ -15,7 +15,7 @@ NexTick 是**獨立專案**（repo：[Galen-Chu/Nextick](https://github.com/Gale
 | --- | --- |
 | 名稱 | NexTick（中文名「次跳」） |
 | 使用者 | 單一使用者（個人投資人兼開發者），以高股息 ETF 為核心、題材股為衛星 |
-| 核心價值 | 盤中每 30 分鐘看到 15 個題材、101 檔的價格、強弱、指標與警示；盤後看模型預測與評估 |
+| 核心價值 | 盤中每 30 分鐘看到 17 個題材、118 檔的價格、強弱、指標與警示；盤後看模型預測與評估 |
 | 題材分類 | 4 類：收益防禦（核心：高股息 ETF、金融、電信、生活消費）、半導體與 AI 硬體、前瞻科技、能源與醫療（後三類為衛星）；定義在 `config/watchlist.json` 的 `categories` |
 | 範圍外（第一版） | 下單、興櫃、期貨選擇權、多使用者、對外公開、行動 App |
 | 免責 | 指標與模型僅供參考，畫面需顯示「非投資建議」 |
@@ -183,7 +183,7 @@ Nextick/
 ├── NexTick_Spec.md               # 本規格（持續更新）
 ├── docs/                         # PLAN.md（時程規劃）
 ├── config/
-│   └── watchlist.json            # 4 分類、15 題材、101 檔
+│   └── watchlist.json            # 4 分類、17 題材、118 檔
 ├── reference/                    # 關卡 1 實測腳本（參考實作，勿直接部署）
 ├── evidence/                     # 實測證據
 ├── tools/                        # verify_kit.py
@@ -205,7 +205,7 @@ Nextick/
 
 | 集合／文件 | 內容 | 寫入頻率 |
 | --- | --- | --- |
-| `snapshots/{YYYYMMDD}/slots/{HHMM}` | 一個文件裝該時點全部 101 檔（約 20 KB） | 每日 10 次 |
+| `snapshots/{YYYYMMDD}/slots/{HHMM}` | 一個文件裝該時點全部 118 檔（約 24 KB） | 每日 10 次 |
 | `latest/current` | 最新顯示價、`price_kind`、`last_trade_price`、資料時間、題材強弱 | 每日 10 次 |
 | `securities/{code}` | 名稱、市場別、所屬題材、`active`、最後出現日 | 有變動才寫 |
 | `themes/{id}` | 名稱、角色（core/satellite）、成員、目標比重 | 使用者編輯時 |
@@ -240,7 +240,7 @@ Nextick/
    「未就緒」標記本日不再重試；單一時點參與天數 <10 不出比值（規則 3）；
    best-effort——儲存層失敗只記 errors，不影響本輪狀態。
 6. 寫 `system/runs`，`status` 取值：
-   - `ok`：全部批次成功（101 檔皆本輪取得）
+   - `ok`：全部批次成功（118 檔皆本輪取得）；run 的 `expected` 記錄當時清單檔數，供驗收工具判斷全數取得
    - `partial`：部分批次重試後仍失敗、有標的沿用上一筆（`stale`）——**驗收不算成功**
    - `failed`：一筆都沒抓到（零筆有效資料，§4.2）
    - `blocked`：任一批 403/429 → 停止本輪、保留上一筆快照
@@ -318,7 +318,7 @@ Nextick/
 
 ### 5.6 前端頁面
 
-1. **總覽**：15 題材熱力圖，依 4 個分類分區（`config/watchlist.json` 的 `categories`）、大盤狀態、最後更新時間。
+1. **總覽**：17 題材熱力圖，依 4 個分類分區（`config/watchlist.json` 的 `categories`）、大盤狀態、最後更新時間。
 2. **觀察清單**：表格（代號、名稱、顯示價＋價格類型標籤、漲跌幅、累計量＋量比（FR-07，
    ≥2 倍另標「量能異常」）、資料時間），可依題材篩選與排序。
 3. **個股頁**：30 分 K＋日 K（lightweight-charts，Apache-2.0 出處標示於頁尾）、MA／KD／MACD／RSI、基本面（階段 3）。
@@ -427,7 +427,7 @@ TASK-Schedule 同樣是 MIT 授權、同一作者，可以引用其程式碼，�
 
 ### 階段 0：準備（已完成大部分）
 - [x] 關卡 1：MIS 從 Google 機房 IP 盤中可用
-- [x] 觀察清單 101 檔代號核對
+- [x] 觀察清單 101 檔代號核對（2026-12-28 擴充為 118 檔，新增 17 檔的 MIS 解析待部署後確認）
 - [ ] 建立 GCP 專案、連結帳單、預算告警（需使用者操作）
 
 ### 階段 1：MVP（預估 1–2 週）
@@ -515,7 +515,7 @@ FR-07 的量比數值需快照史滿 20 交易日後才有（如實顯示未就�
 | `CLAUDE.md`、`AGENTS.md` | 給開發 Agent 的工作規則與閱讀順序；AGENTS.md 是統一入口，兩檔對應維護 |
 | `docs/PLAN.md` | 開發時程評估與規劃（2026-12-15）；開頭「下一步」為現況與待辦 |
 | `docs/HISTORY.md` | 開發歷程、部署與驗收紀錄（只追加） |
-| `config/watchlist.json` | 4 分類、15 題材、101 檔，含角色與驅動因子 |
+| `config/watchlist.json` | 4 分類、17 題材、118 檔，含角色與驅動因子 |
 | `reference/probe_gate1.py` | 關卡 1 實測腳本：MIS 擷取、市場別解析、價格規則、盤後清單核對、判定邏輯 |
 | `reference/test_probe_gate1.py` | 17 個離線測試，可作為 Adapter 測試範本 |
 | `evidence/gate1_results.json` | 關卡 1 五次實測的摘要數據 |
@@ -548,6 +548,7 @@ FR-07 的量比數值需快照史滿 20 交易日後才有（如實顯示未就�
 | 2026-12-25 | 階段 1 第三次驗收（未通過）與穩定性修正 | `NEXTICK_MIS_TIMEOUT=45,BATCH=40` 兩日實測：12/23 10/10 ok（101/101、max 78.1s、0 blocked → 首次單日 PASS），12/24 6/10 ok（max 199.8s、0 blocked → FAIL；批次耗時 40 檔 avg 15.5–26.7s vs 21 檔 6.1s）。修正三項：① `snapshot_job.has_failed_batch()` 僅在批次重試後仍失敗才判 `partial`，不再把第 2 次重試成功（101/101）誤標 `partial`；② `mis.Fetcher.warm()` 改專用短逾時 12 秒（`WARM_TIMEOUT`）＋失敗重試 1 次（間隔 1 秒；403/429 立即拋 `MisBlocked`）＋失敗記 `mis_warm`，避免單次燒掉 45 秒或靜默無 cookie 引發 `RemoteDisconnected`（§4.1、§10 地雷 11）；③ 補齊 `tests/test_api.py` 兩支日期相依測試的 `now_tpe` 釘住。待於 Cloud Shell 重部署 `nextick-snapshot` 並改設 `NEXTICK_MIS_BATCH=20,NEXTICK_MIS_TIMEOUT=30`（仍守 §4.1 紅線）後再連續 2 個交易日重驗（詳見 `docs/HISTORY.md`）。270 測試全過 |
 | 2026-12-28 | 三項優化 | ①單輪抓取上限 110 秒（§4.1、§5.4、§10 地雷 12），市場別解析失敗不再被當成查無代號；②echarts 5→6.1（修 GHSA-fgmj-fm8m-jvvx）；③`deploy_jobs.sh` 寫入每批 20 檔、逾時 30 秒，PLAN／README 更新現況。待重新部署與重新驗收 |
 | 2026-12-28 | 盤中實測後調整 | MIS 首頁改 `stock/index?lang=zhHant`（舊址 404）；Job 每批 20→21 檔（6 批→5 批）；`deploy_jobs.sh` 盤中不試跑（§4.1、§10 地雷 13） |
+| 2026-12-28 | 觀察清單擴充（使用者核准名單） | 101→118 檔、15→17 題材：新增「網路通訊設備」「工具機與機械元件」，「資安網通」改名「資安」（id 不變，合勤控移到網通）。Job 每批 21→24 檔，維持 5 批；run 加記 `expected`，驗收工具依各輪檔數判斷；回補可用 `NEXTICK_BACKFILL_CODES` 只補新代號。`reference/` 與 `evidence/` 保留關卡 1 當時的 101 檔。階段 1 驗收通過後才合併部署 |
 
 ---
 
@@ -578,7 +579,7 @@ FR-07 的量比數值需快照史滿 20 交易日後才有（如實顯示未就�
 | 編號 | 類別 | 需求 |
 | --- | --- | --- |
 | NFR-01 | 時效 | 盤中快照間隔 ≤ 30 分鐘；畫面一律標示資料時間與價格類型 |
-| NFR-02 | 容量 | 追蹤 101 檔、可擴充至 200 檔；快照保存 1 年、日 K 至少 3 年 |
+| NFR-02 | 容量 | 追蹤 118 檔、可擴充至 200 檔；快照保存 1 年、日 K 至少 3 年 |
 | NFR-03 | 可用性 | 每日 10 次快照至少成功 9 次；MIS 失敗時沿用上一次快照並標「延遲」，缺值顯示「待補」 |
 | NFR-04 | 安全 | 金鑰只放 Secret Manager／環境變數；儀表板需 Google 登入並驗證允許清單 |
 | NFR-05 | 合規 | 遵守來源使用條款與請求頻率；僅供個人使用，不對外轉發行情 |

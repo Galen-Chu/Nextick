@@ -57,7 +57,7 @@ class TestApi:
         assert set(doc["quotes"]) == set(watchlist["unique_codes"])
         for q in doc["quotes"].values():
             assert "price_kind" in q and "data_time" in q and "themes" in q
-        assert len(doc["themes"]) == 15
+        assert len(doc["themes"]) == 17
 
     def test_latest_empty_reason(self, settings):
         app = create_app(settings)
@@ -69,7 +69,7 @@ class TestApi:
         app, _ = seeded
         with TestClient(app) as c:
             wl = c.get("/api/watchlist").json()
-        assert len(wl["themes"]) == 15 and len(wl["categories"]) == 4
+        assert len(wl["themes"]) == 17 and len(wl["categories"]) == 4
         names = next(t for t in wl["themes"] if t["id"] == "chips")["names"]
         assert names["2330"] == "測試2330"
 
@@ -77,7 +77,7 @@ class TestApi:
         app, _ = seeded
         with TestClient(app) as c:
             r = c.get("/api/themes").json()
-        assert len(r["themes"]) == 15 and r["generated_at"]
+        assert len(r["themes"]) == 17 and r["generated_at"]
 
     def test_system_status_runs(self, seeded):
         app, _ = seeded

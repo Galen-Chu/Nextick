@@ -38,4 +38,4 @@ class TestLocalRepo:
         repo = LocalRepo(tmp_path / "data")
         repo.save_themes_if_absent(watchlist)
         repo.save_themes_if_absent({"themes": [{"id": "x", "codes": []}]})  # 不覆蓋
-        assert len(repo._read("themes.json", [])) == 15
+        assert len(repo._read("themes.json", [])) == len(watchlist["themes"])

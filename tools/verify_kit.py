@@ -15,8 +15,9 @@ KIT = pathlib.Path(__file__).resolve().parents[1]
 REQUIRED = ["README.md", "LICENSE", ".gitignore", "CLAUDE.md", "AGENTS.md", "NexTick_Spec.md", "config/watchlist.json", "evidence/gate1_results.json",
             "reference/probe_gate1.py", "reference/test_probe_gate1.py", "reference/README.md",
             "reference/Dockerfile", "reference/deploy_job.sh", "docs/PLAN.md"]
-EXPECTED_CODES = 101
-EXPECTED_THEMES = 15
+EXPECTED_CODES = 118
+EXPECTED_THEMES = 17
+GATE1_CODES = 101  # 關卡 1 實測當時的檔數；reference/ 與 evidence/ 是當時的紀錄，不隨清單擴充改動
 EXPECTED_CATEGORIES = 4
 RETIRED_CODES = {"5371", "6806"}  # 5371 → 3718（股份轉換）、6806 已下市
 
@@ -49,14 +50,15 @@ check(sorted(theme_ids) == sorted(cat_theme_ids), "每個題材恰屬一個分�
 check(all(t["category"] in {c["id"] for c in cats} for t in themes), "題材的 category 欄位有效")
 check({c["role"] for c in cats} == {"core", "satellite"}, "分類角色只有 core／satellite")
 
-print("3. 參考實作與 watchlist 一致")
+print("3. 參考實作的代號都在 watchlist 內")
 sys.path.insert(0, str(KIT / "reference"))
 import probe_gate1 as probe  # noqa: E402
-check(probe.all_codes() == codes, "probe_gate1.WATCHLIST 的代號與 config/watchlist.json 相同且同順序")
+check(len(probe.all_codes()) == GATE1_CODES and set(probe.all_codes()) <= set(codes),
+      f"probe_gate1.WATCHLIST 的 {GATE1_CODES} 檔都在 config/watchlist.json")
 
 print("4. NexTick_Spec.md 關鍵數字")
 h = (KIT / "NexTick_Spec.md").read_text(encoding="utf-8")
-for needle in ["101 檔", "0,30 9-13 * * 1-5", "40 14 * * 1-5", "批次 40", "price_kind",
+for needle in ["118 檔", "0,30 9-13 * * 1-5", "40 14 * * 1-5", "批次 40", "price_kind",
                "附錄 A：功能需求", "附錄 B：非功能需求", "13. 變更紀錄"]:
     check(needle in h, f"含「{needle}」")
 check("120 檔" not in h, "沒有過時的「120 檔」")
@@ -72,8 +74,8 @@ ev = json.loads((KIT / "evidence/gate1_results.json").read_text(encoding="utf-8"
 intraday = [r for r in ev["runs"] if r["session"].startswith("盤中")]
 check(ev["verdict"] == "PASS", "關卡 1 判定 PASS")
 check(all(r["mis_blocked"] == 0 for r in ev["runs"]), "所有實測 MIS 被擋 0 次")
-check(all(r["mis_coverage"] == 1.0 and r["resolved"] == EXPECTED_CODES for r in intraday),
-      f"盤中每次都取得 {EXPECTED_CODES}/{EXPECTED_CODES}")
+check(all(r["mis_coverage"] == 1.0 and r["resolved"] == GATE1_CODES for r in intraday),
+      f"盤中每次都取得 {GATE1_CODES}/{GATE1_CODES}")
 
 print("6. 參考實作離線測試")
 # 子程序 stdout 是管線，Windows 地區編碼（如 cp950）編不了 ✗ 等字元 → 固定 UTF-8

@@ -3,12 +3,12 @@ from tools.acceptance import evaluate, parse_run
 
 
 def run(date, slot, status, *, wall=30.0, resolved=101, blocked=0,
-        started_at=None, kind="snapshot"):
+        started_at=None, kind="snapshot", expected=101):
     # started_at 與生產一致用 now_tpe().isoformat() 格式（dedupe 靠字串比較）
     iso = f"{date[:4]}-{date[4:6]}-{date[6:]}T09:00:00+08:00"
     return {"run_id": f"{date}-{slot}-abcd1234", "kind": kind, "date": date,
             "slot": slot, "status": status, "wall_secs": wall,
-            "resolved": resolved, "mis_blocked": blocked,
+            "resolved": resolved, "expected": expected, "mis_blocked": blocked,
             "started_at": started_at or iso}
 
 
@@ -30,6 +30,8 @@ class TestParseRun:
         r = parse_run(fields)
         assert r["run_id"] == "20261218-0900-ab12cd34"
         assert r["wall_secs"] == 31.5 and r["resolved"] == 101
+        assert r["expected"] == 101                       # 舊 run 沒有 expected → 當時的檔數
+        assert parse_run({**fields, "expected": {"integerValue": "118"}})["expected"] == 118
 
     def test_missing_status_is_invalid(self):
         assert parse_run({"run_id": {"stringValue": "x"}}) is None
@@ -45,7 +47,15 @@ class TestEvaluate:
         result = evaluate(good_day("20261217") + good_day("20261218"))
         assert result["overall"] == "PASS"
         assert len(result["days"]) == 2 and all(d["verdict"] == "PASS" for d in result["days"])
-        assert all(d["full"] == 10 for d in result["days"])  # 101 全取得另計
+        assert all(d["full"] == 10 for d in result["days"])  # 全數取得另計
+
+    def test_full_count_follows_each_runs_own_list_size(self):
+        """清單擴充後新舊日期並存：各輪以自己當時的檔數判斷，118 檔的輪次取得 101 檔不算全數。"""
+        slots = [r["slot"] for r in good_day("20261218")]
+        grown = [run("20261218", s, "ok", resolved=118 if i else 101, expected=118)
+                 for i, s in enumerate(slots)]
+        result = evaluate(good_day("20261217") + grown)
+        assert [d["full"] for d in result["days"]] == [10, 9]
 
     def test_eight_ok_fails(self):
         days = good_day("20261217")

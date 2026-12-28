@@ -75,6 +75,11 @@ def run_backfill(settings: Settings | None = None, months: int | None = None,
 
     watchlist = load_watchlist(settings.watchlist_path)
     codes = watchlist["unique_codes"]
+    if settings.backfill_codes:   # 清單擴充後只補新代號，不重抓全部（規則 5）
+        wrong = [c for c in settings.backfill_codes if c not in codes]
+        if wrong:
+            raise ValueError(f"NEXTICK_BACKFILL_CODES 不在觀察清單：{', '.join(wrong)}")
+        codes = list(dict.fromkeys(settings.backfill_codes))
     securities = repo.load_securities()
     market_of = {c: (securities.get(c) or {}).get("market") for c in codes}
     no_market = [c for c in codes if market_of[c] not in ("tse", "otc")]

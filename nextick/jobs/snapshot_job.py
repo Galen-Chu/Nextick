@@ -136,7 +136,7 @@ def run_snapshot(settings: Settings | None = None, adapter: MisAdapter | None = 
     date, slot = date_str(now), slot_str(now)
     run = {"run_id": f"{date}-{slot}-{uuid.uuid4().hex[:8]}", "kind": "snapshot",
            "date": date, "slot": slot, "started_at": now.isoformat(),
-           "market_open": in_market_hours(now), "batches": [], "errors": []}
+           "market_open": in_market_hours(now), "expected": len(codes), "batches": [], "errors": []}
 
     def finish(**kw) -> dict:
         run.update(kw)

@@ -11,8 +11,8 @@ gsutil mb -l "$REGION" "gs://${PROJECT}-nextick" 2>/dev/null || echo "  bucket �
 
 COMMON_ENV="NEXTICK_GCP_PROJECT=$PROJECT,NEXTICK_STORAGE=firestore,NEXTICK_AUTH_MODE=none,NEXTICK_GCS_BUCKET=${PROJECT}-nextick"
 
-# 盤中抓取參數（§10 地雷 11–13）：每批 21 檔（101 檔＝5 批，每批 20 會多出只有 1 檔的第 6 批）、單次等待 30 秒；單輪上限 110 秒為程式預設
-SNAPSHOT_ENV="$COMMON_ENV,NEXTICK_MIS_BATCH=21,NEXTICK_MIS_TIMEOUT=30"
+# 盤中抓取參數（§10 地雷 11–13）：每批 24 檔（118 檔＝5 批，沿用 21 會變成 6 批）、單次等待 30 秒；單輪上限 110 秒為程式預設
+SNAPSHOT_ENV="$COMMON_ENV,NEXTICK_MIS_BATCH=24,NEXTICK_MIS_TIMEOUT=30"
 
 echo "→ 建置映像並部署 nextick-snapshot Job（$REGION）…"
 gcloud run jobs deploy nextick-snapshot \
