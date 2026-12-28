@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { apiGet, apiSend } from '../api';
 import type { AlertEvent, AlertRule, Watchlist } from '../types';
 import { fmtDateTime } from '../format';
@@ -14,11 +14,10 @@ const KIND_OPTIONS: { kind: string; label: string; hint: string }[] = [
   { kind: 'kd_golden', label: 'KD 黃金交叉', hint: '每日盤後評估；值忽略' },
   { kind: 'kd_dead', label: 'KD 死亡交叉', hint: '每日盤後評估；值忽略' },
 ];
-const POLL_MS = 60_000;
 
-export default function AlertsPage({ watchlist }: { watchlist: Watchlist | null }) {
+/** events 由 App 層輪詢（useAlertEvents）：離開本頁仍會通知。 */
+export default function AlertsPage({ watchlist, events }: { watchlist: Watchlist | null; events: AlertEvent[] }) {
   const [rules, setRules] = useState<AlertRule[]>([]);
-  const [events, setEvents] = useState<AlertEvent[]>([]);
   const [code, setCode] = useState(watchlist?.themes[0]?.codes[0] ?? '2330');
   const [kind, setKind] = useState('price_above');
   const [value, setValue] = useState('');
@@ -26,40 +25,15 @@ export default function AlertsPage({ watchlist }: { watchlist: Watchlist | null 
   const [error, setError] = useState('');
   const [permission, setPermission] = useState<string>(
     typeof Notification !== 'undefined' ? Notification.permission : 'unsupported');
-  const lastTsRef = useRef<string | null>(null);
 
   const loadRules = useCallback(async () => {
     try { setRules((await apiGet<{ rules: AlertRule[] }>('/api/alerts/rules')).rules); }
     catch { /* 保留上一筆 */ }
   }, []);
 
-  const pollEvents = useCallback(async (notify: boolean) => {
-    try {
-      const data = await apiGet<{ events: AlertEvent[] }>('/api/alerts/events');
-      if (!notify) {  // 首次載入：只記基準，不回放歷史通知
-        lastTsRef.current = data.events[0]?.ts ?? '';
-        setEvents(data.events);
-        return;
-      }
-      const fresh = data.events.filter((e) => !lastTsRef.current || e.ts > lastTsRef.current);
-      if (fresh.length) {
-        lastTsRef.current = fresh[0].ts;
-        setEvents(data.events);
-        if (typeof Notification !== 'undefined' && Notification.permission === 'granted') {
-          for (const e of fresh.slice(0, 3)) {
-            new Notification('NexTick 警示', { body: e.message, tag: e.id });
-          }
-        }
-      }
-    } catch { /* 保留上一筆 */ }
-  }, []);
-
   useEffect(() => {
     loadRules();
-    pollEvents(false);
-    const timer = window.setInterval(() => pollEvents(true), POLL_MS);  // 頁面開著才輪詢（§5.6）
-    return () => window.clearInterval(timer);
-  }, [loadRules, pollEvents]);
+  }, [loadRules]);
 
   const create = async () => {
     setError('');

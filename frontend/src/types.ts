@@ -126,6 +126,7 @@ export interface BarsResponse {
 export interface IndicatorSnapshot {
   code?: string;
   date?: string | null;
+  bar_date?: string;  // 指標所依據的最後一根日 K（來源未出版今日收盤時會早於 date）
   ready?: boolean;
   ma_arrangement?: string;
   macd_state?: string;

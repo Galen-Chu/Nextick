@@ -35,13 +35,13 @@ def failing(status: int = 0, msg: str = "TimeoutError"):
     return fetch
 
 
-def bar_map(market_map, price=100.0, skip=()):
+def bar_map(market_map, price=100.0, skip=(), date=TRADING_DATE):
     """全部 watchlist 代號的官方日 K（skip 的代號不在清單上）。"""
     out = {}
     for code, market in market_map.items():
         if code in skip:
             continue
-        out[code] = {"name": f"官方{code}", "open": price - 2, "high": price + 3,
+        out[code] = {"date": date, "name": f"官方{code}", "open": price - 2, "high": price + 3,
                      "low": price - 4, "close": price, "volume": 9999}
     return out
 
@@ -109,7 +109,7 @@ class TestCodeCheck:
         assert sec["4576"]["name"] == "測試4576"        # 原欄位保留（地雷 4：不自動替換）
         assert sec["2330"]["active"] is True
 
-        daily2 = bar_map(market_map)                   # 隔日清單又出現 → 自動復活
+        daily2 = bar_map(market_map, date="20261216")                   # 隔日清單又出現 → 自動復活
         twse2, tpex2 = split_by_market(daily2, market_map)
         next_day = EOD_NOW + dt.timedelta(days=1)
         # 隔日需先有當日快照才會執行；直接把 latest 日期改為隔日模擬
@@ -163,6 +163,59 @@ class TestFailures:
         run = run_eod(settings, twse_fetch=lambda: {}, tpex_fetch=lambda: {},
                       repo=repo, bars=bars, now=EOD_NOW, log=lambda *_: None)
         assert run["status"] == "skipped_closed"
+
+
+class TestStaleSource:
+    """OpenAPI 還停在前一交易日的檔案時，不可把舊收盤當成今天的（規則 3、§10 地雷 14）。"""
+
+    PREV = "20261214"
+
+    def run(self, settings, market_map, traded, *, twse_date, tpex_date, bars=None, **kw):
+        bars = bars or LocalBars(settings.data_dir / "bars")
+        twse, _ = split_by_market(bar_map(market_map, price=777.0, date=twse_date), market_map)
+        _, tpex = split_by_market(bar_map(market_map, price=777.0, date=tpex_date), market_map)
+        return bars, run_eod(settings, twse_fetch=lambda: twse, tpex_fetch=lambda: tpex,
+                             repo=traded, bars=bars, now=EOD_NOW, log=lambda *_: None, **kw)
+
+    def test_all_stale_never_labelled_as_today(self, settings, market_map, traded):
+        before = traded.get_latest()
+        bars, run = self.run(settings, market_map, traded, twse_date=self.PREV, tpex_date=self.PREV)
+        assert run["status"] == "failed" and exit_code(run["status"]) != 0
+        assert run["official"] == 0 and traded.get_latest() == before
+        assert [b["date"] for b in bars.load("2330")] == [self.PREV]   # 存在它真正的日期
+        assert run["sources"]["twse"]["data_date"] == self.PREV
+        assert sum("資料日期" in e.get("error", "") for e in run["errors"]) == 2
+        assert run["inactive"] == []                                   # 清單仍可核對，不誤判失效
+        assert traded.load_predictions(TRADING_DATE) is None           # 沒有今天的收盤就不預測次日
+        assert traded.load_indicators(TRADING_DATE)["codes"]["2330"]["bar_date"] == self.PREV
+        assert traded.load_report(TRADING_DATE) is not None            # 不相干的步驟照常
+
+    def test_one_market_stale_is_partial(self, settings, market_map, traded):
+        bars, run = self.run(settings, market_map, traded, twse_date=TRADING_DATE, tpex_date=self.PREV)
+        assert run["status"] == "partial"
+        quotes = traded.get_latest()["quotes"]
+        assert quotes["2330"]["price_kind"] == "official_close"
+        assert quotes["3081"]["price_kind"] != "official_close" and quotes["3081"]["price"] != 777.0
+        preds = traded.load_predictions(TRADING_DATE)["predictions"]
+        assert "2330" in preds and "3081" not in preds
+
+    def test_rows_without_date_are_not_trusted(self, settings, market_map, traded):
+        bars, run = self.run(settings, market_map, traded, twse_date=None, tpex_date=None)
+        assert run["status"] == "failed" and bars.load("2330") == []
+
+    def test_rsi_alert_not_fired_on_old_bar(self, settings, market_map, traded):
+        bars = LocalBars(settings.data_dir / "bars")
+        TestIndicatorsAndPredictions().seed_history(bars, "2330")
+        traded.save_rule({"id": "ra", "code": "2330", "kind": "rsi_below", "value": 100, "active": True})
+        self.run(settings, market_map, traded, twse_date=self.PREV, tpex_date=self.PREV, bars=bars)
+        assert traded.load_events(TRADING_DATE) == []
+
+    def test_next_run_repairs_a_mislabelled_bar(self, settings, market_map, traded):
+        """修正前存錯的那一天，之後取得該日資料時會被正確值覆蓋。"""
+        bars = LocalBars(settings.data_dir / "bars")
+        bars.append("2330", {"date": self.PREV, "open": 1, "high": 1, "low": 1, "close": 1, "volume": 1})
+        self.run(settings, market_map, traded, twse_date=self.PREV, tpex_date=self.PREV, bars=bars)
+        assert bars.load("2330")[-1]["close"] == 777.0
 
 
 class TestIndicatorsAndPredictions:

@@ -8,8 +8,11 @@ from __future__ import annotations
 
 import datetime as dt
 import json
+import math
+import threading
 import time
 import uuid
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from fastapi import Body, Depends, FastAPI, HTTPException
@@ -26,6 +29,10 @@ from nextick.util import TPE, date_str, now_tpe
 
 ROOT = Path(__file__).resolve().parents[2]
 
+# 需登入的端點一律用一般 def（FastAPI 放到執行緒池）：Firestore／GCS／Google 憑證都是
+# 同步 I/O，寫成 async def 會佔住唯一執行個體的事件迴圈，期間其他請求全部等待。
+
+BAR_READERS = 8  # 評估頁同時讀取的日 K 檔數（預設 HTTP 連線池為 10）
 SEC_CACHE_TTL = 600.0  # 秒；名稱變動（少見）最遲 10 分鐘生效
 
 
@@ -41,15 +48,17 @@ class SecuritiesNameCache:
         self._clock = clock
         self._names: dict[str, str | None] | None = None
         self._at = 0.0
+        self._lock = threading.Lock()   # 同時多個請求只重載一次
 
     def names(self, codes: list[str]) -> dict[str, str | None]:
-        if self._names is None or self._clock() - self._at > self._ttl:
-            securities = self._repo.load_securities()
-            fresh = {c: (securities.get(c) or {}).get("name") for c in codes}
-            if any(v is not None for v in fresh.values()):
-                self._names, self._at = fresh, self._clock()
-            return fresh
-        return self._names
+        with self._lock:
+            if self._names is None or self._clock() - self._at > self._ttl:
+                securities = self._repo.load_securities()
+                fresh = {c: (securities.get(c) or {}).get("name") for c in codes}
+                if any(v is not None for v in fresh.values()):
+                    self._names, self._at = fresh, self._clock()
+                return fresh
+            return self._names
 
 
 class BarsHistoryCache:
@@ -62,12 +71,15 @@ class BarsHistoryCache:
         self._clock = clock
         self._cache: dict[str, list[dict]] | None = None
         self._at = 0.0
+        self._lock = threading.Lock()
 
     def all_bars(self, codes: list[str]) -> dict[str, list[dict]]:
-        if self._cache is None or self._clock() - self._at > self._ttl:
-            self._cache = {c: self._bars.load(c) for c in codes}
-            self._at = self._clock()
-        return self._cache
+        with self._lock:
+            if self._cache is None or self._clock() - self._at > self._ttl:
+                with ThreadPoolExecutor(max_workers=BAR_READERS) as pool:
+                    self._cache = dict(zip(codes, pool.map(self._bars.load, codes)))
+                self._at = self._clock()
+            return self._cache
 
 
 class SPAStaticFiles:
@@ -84,6 +96,17 @@ class SPAStaticFiles:
                 return resp
 
         return _SPA(**kwargs)
+
+
+def _rule_value(raw) -> float:
+    """警示門檻：nan／inf 無法存成合法 JSON，存進去會讓規則清單一直 500。"""
+    try:
+        value = float(raw)
+    except (TypeError, ValueError):
+        value = math.nan
+    if not math.isfinite(value):
+        raise HTTPException(400, "value 須為數字")
+    return value
 
 
 def _load_watchlist(settings: Settings) -> dict:
@@ -125,14 +148,14 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 "version": __version__}
 
     @app.get("/api/latest", dependencies=[Depends(auth)])
-    async def latest():
+    def latest():
         doc = app.state.repo.get_latest()
         if doc is None:
             return {"empty": True, "reason": "尚無快照（等待盤中 Job 或休市）"}
         return doc
 
     @app.get("/api/watchlist", dependencies=[Depends(auth)])
-    async def watchlist():
+    def watchlist():
         config = _load_watchlist(settings)
         names = app.state.names_cache.names(config["unique_codes"])
         return {"version": config.get("version"), "categories": config["categories"],
@@ -140,13 +163,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                            for t in config["themes"]]}
 
     @app.get("/api/themes", dependencies=[Depends(auth)])
-    async def themes():
+    def themes():
         doc = app.state.repo.get_latest() or {}
         return {"themes": doc.get("themes", []),
                 "generated_at": doc.get("generated_at")}
 
     @app.get("/api/system/status", dependencies=[Depends(auth)])
-    async def system_status(runs: int = 20):
+    def system_status(runs: int = 20):
         """runs：清單筆數，夾在 1–50（O1：輪詢可帶 runs=1，完整清單留給系統分頁）。"""
         doc = app.state.repo.get_latest() or {}
         return {"now": now_tpe().isoformat(),
@@ -157,7 +180,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     # ---- 階段 2：個股（§5.5）----
 
     @app.get("/api/securities/{code}/bars", dependencies=[Depends(auth)])
-    async def securities_bars(code: str, interval: str = "1d", days: int = 60):
+    def securities_bars(code: str, interval: str = "1d", days: int = 60):
         """interval=1d：官方日 K（真實 OHLCV）；interval=30m：快照顯示價序列
         （MIS 無每 30 分真實 OHLC，以顯示價＋量差呈現，§5.6 個股頁）。"""
         if interval not in ("1d", "30m"):
@@ -167,24 +190,26 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                     "bars": app.state.bars.load(code, limit=max(1, min(days, 365)))}
         n_days = max(1, min(days, 10))
         today = now_tpe().date()
-        points, prev_vol = [], None
+        points = []
         for back in range(n_days - 1, -1, -1):
             d = date_str(dt.datetime.combine(today - dt.timedelta(days=back), dt.time(), TPE))
+            prev_vol = 0   # 累計量每天從 0 開始：第一筆即開盤至該時點的量
             for doc in app.state.repo.load_day_slots(d):
                 q = (doc.get("quotes") or {}).get(code) or {}
                 if q.get("price") is None:
                     continue
-                vol = q.get("cum_volume_lots")
+                # 延遲報價沿用上一筆（可能是前一天）的累計量，不能算進今天
+                vol = None if q.get("price_kind") == "stale" else q.get("cum_volume_lots")
                 points.append({
                     "t": f"{doc.get('date')}T{doc.get('slot')[:2]}:{doc.get('slot')[2:]}:00+08:00",
                     "price": q["price"], "price_kind": q.get("price_kind"),
-                    "volume": (vol - prev_vol) if vol is not None and prev_vol is not None else None,
+                    "volume": vol - prev_vol if vol is not None and vol >= prev_vol else None,
                     "cum_volume_lots": vol})
                 prev_vol = vol if vol is not None else prev_vol
         return {"code": code, "interval": "30m", "points": points}
 
     @app.get("/api/securities/{code}/indicators", dependencies=[Depends(auth)])
-    async def securities_indicators(code: str, series: int = 0):
+    def securities_indicators(code: str, series: int = 0):
         """最近一份日線指標（指標自 eod_job 上線起才有；往前找 10 天）。
         series=1 附整段序列（FR-06：個股頁疊圖/切換）。"""
         today = now_tpe().date()
@@ -202,7 +227,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         return {"code": code, "date": None, "ready": False}
 
     @app.get("/api/securities/{code}/backtest", dependencies=[Depends(auth)])
-    async def securities_backtest(code: str, horizon: int = 20):
+    def securities_backtest(code: str, horizon: int = 20):
         """指標策略歷史回測（FR-14）：六票趨勢分桶的前瞻報酬統計。
         vendor 演算法（TASK-Schedule §5.7 複製）；日 K 自 eod 上線起累積，
         需 ≥ MIN_SESSIONS＋horizon＋20 根，不足如實回 empty。"""
@@ -214,7 +239,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         return {"code": code, **out}
 
     @app.get("/api/securities/{code}/fundamentals", dependencies=[Depends(auth)])
-    async def securities_fundamentals(code: str):
+    def securities_fundamentals(code: str):
         """最近一份基本面（FR-13：上市／上櫃估值＋月營收；缺項待補）。"""
         today = now_tpe().date()
         for back in range(10):
@@ -228,35 +253,32 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     # ---- 階段 2：警示（FR-08）----
 
     @app.get("/api/alerts/rules", dependencies=[Depends(auth)])
-    async def alerts_rules():
+    def alerts_rules():
         return {"rules": app.state.repo.load_rules()}
 
     @app.post("/api/alerts/rules", dependencies=[Depends(auth)], status_code=201)
-    async def create_alert_rule(rule: dict = Body(...)):
+    def create_alert_rule(rule: dict = Body(...)):
         kind = str(rule.get("kind") or "")
         if kind not in SNAPSHOT_KINDS + EOD_KINDS:
             raise HTTPException(400, f"kind 須為 {'/'.join(SNAPSHOT_KINDS + EOD_KINDS)}")
-        try:
-            value = float(rule.get("value"))
-        except (TypeError, ValueError):
-            raise HTTPException(400, "value 須為數字")
-        doc = {"id": uuid.uuid4().hex[:8], "code": str(rule.get("code") or ""),
+        value = _rule_value(rule.get("value"))
+        code = str(rule.get("code") or "")
+        if code not in _load_watchlist(settings)["unique_codes"]:
+            raise HTTPException(400, "code 須在觀察清單內")
+        doc = {"id": uuid.uuid4().hex[:8], "code": code,
                "kind": kind, "value": value, "note": str(rule.get("note") or ""),
                "active": True, "created_at": now_tpe().isoformat()}
         app.state.repo.save_rule(doc)
         return doc
 
     @app.put("/api/alerts/rules/{rule_id}", dependencies=[Depends(auth)])
-    async def update_alert_rule(rule_id: str, patch: dict = Body(...)):
+    def update_alert_rule(rule_id: str, patch: dict = Body(...)):
         for r in app.state.repo.load_rules():
             if r["id"] == rule_id:
                 if "active" in patch:
                     r["active"] = bool(patch["active"])
                 if "value" in patch:
-                    try:
-                        r["value"] = float(patch["value"])
-                    except (TypeError, ValueError):
-                        raise HTTPException(400, "value 須為數字")
+                    r["value"] = _rule_value(patch["value"])
                 if "note" in patch:
                     r["note"] = str(patch["note"])
                 app.state.repo.save_rule(r)
@@ -264,13 +286,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         raise HTTPException(404, "rule 不存在")
 
     @app.delete("/api/alerts/rules/{rule_id}", dependencies=[Depends(auth)])
-    async def delete_alert_rule(rule_id: str):
+    def delete_alert_rule(rule_id: str):
         if not app.state.repo.delete_rule(rule_id):
             raise HTTPException(404, "rule 不存在")
         return {"deleted": rule_id}
 
     @app.get("/api/alerts/events", dependencies=[Depends(auth)])
-    async def alerts_events(since: str = "", days: int = 3):
+    def alerts_events(since: str = "", days: int = 3):
         """最近 N 天的觸發事件（新到舊）；since=ISO 只回之後的（前端輪詢用）。"""
         today = now_tpe().date()
         out = []
@@ -285,7 +307,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     # ---- 階段 3：模型與報告（FR-09／10／12）----
 
     @app.get("/api/predictions/latest", dependencies=[Depends(auth)])
-    async def predictions_latest():
+    def predictions_latest():
         for back in range(10):
             d = date_str(dt.datetime.combine(
                 now_tpe().date() - dt.timedelta(days=back), dt.time(), TPE))
@@ -295,7 +317,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         return {"empty": True, "reason": "尚無預測（等待 eod_job 累積）"}
 
     @app.get("/api/evaluation", dependencies=[Depends(auth)])
-    async def evaluation(days: int = 90):
+    def evaluation(days: int = 90):
         """FR-10：命中率（近 20／60）、與兩基準比較、關卡 3 判定。"""
         days = max(1, min(days, 365))
         today = now_tpe().date()
@@ -310,7 +332,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         return evaluate_predictions(preds, bars_by_code)
 
     @app.get("/api/reports/latest", dependencies=[Depends(auth)])
-    async def reports_latest():
+    def reports_latest():
         for back in range(10):
             d = date_str(dt.datetime.combine(
                 now_tpe().date() - dt.timedelta(days=back), dt.time(), TPE))
@@ -320,7 +342,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         return {"empty": True, "reason": "尚無摘要（等待 eod_job）"}
 
     @app.get("/api/market", dependencies=[Depends(auth)])
-    async def market(series: int = 0):
+    def market(series: int = 0):
         """大盤面板（eod 步驟 6 更新；最近盤後）：加權指數指標／32 類股（含龍頭
         KD 時機）／籌碼；series=1 附指數 K 線序列（§5.6 大盤頁：OHLC＋成交值＋
         MA20／MA60，尾端 180 根）。無資料時各區塊為 null——前端如實顯示等待 eod。"""

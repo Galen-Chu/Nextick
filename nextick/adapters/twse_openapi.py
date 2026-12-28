@@ -1,11 +1,12 @@
 """證交所 OpenAPI（§4.4，盤後）：上市每日收盤 STOCK_DAY_ALL（關卡 1 實測 1,396 筆）。
 
 上市欄位：Code／Name／ClosingPrice／OpeningPrice／HighestPrice／LowestPrice／
-TradeVolume／Dir／Change…（字串值，缺值 "--"）。端點列無日期欄位——內容即「最近一個交易日」。
+TradeVolume／Dir／Change…（字串值，缺值 "--"）。每列有民國日期 Date（2026-12-28 實測 "1151224"）——
+內容是「來源最近出版的交易日」，不一定是今天，使用前必須核對（§10 地雷 14）。
 """
 from __future__ import annotations
 
-from nextick.adapters.base import http_get_json, to_float
+from nextick.adapters.base import http_get_json, roc_compact_to_ymd, to_float
 
 STOCK_DAY_ALL = "https://openapi.twse.com.tw/v1/exchangeReport/STOCK_DAY_ALL"
 VALUATION = "https://openapi.twse.com.tw/v1/exchangeReport/BWIBBU_ALL"
@@ -14,7 +15,7 @@ CODE_FIELD = "Code"
 
 
 def fetch_daily(fetch=http_get_json, url: str = STOCK_DAY_ALL) -> dict[str, dict]:
-    """回傳 {代號: {name, open, high, low, close, volume}}（全上市）。
+    """回傳 {代號: {date, name, open, high, low, close, volume}}（全上市）。
     沒有收盤價的列（"--"）仍保留代號（供核對），價格欄為 None。"""
     data, _ = fetch(url)
     rows = data if isinstance(data, list) else []
@@ -26,6 +27,7 @@ def fetch_daily(fetch=http_get_json, url: str = STOCK_DAY_ALL) -> dict[str, dict
         if not code:
             continue
         out[code] = {
+            "date": roc_compact_to_ymd(r.get("Date")),
             "name": r.get("Name"),
             "open": to_float(r.get("OpeningPrice")),
             "high": to_float(r.get("HighestPrice")),

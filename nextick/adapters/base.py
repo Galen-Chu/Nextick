@@ -1,6 +1,7 @@
 """Adapter 基礎例外與共用抓取（NFR-07：資料源以 Adapter 介面抽象，換源不動其他模組）。"""
 from __future__ import annotations
 
+import datetime as dt
 import json
 import time
 import urllib.request
@@ -66,6 +67,15 @@ def http_post_json(url: str, payload: dict, timeout: int = 30) -> dict:
         return json.loads(body.decode("utf-8", errors="replace"))
     except json.JSONDecodeError as e:
         raise HttpError(0, f"non-JSON response ({body[:60]!r})") from e
+
+
+def roc_compact_to_ymd(v) -> str | None:
+    """'1151224' → '20261224'（OpenAPI 每列的民國日期）；缺值或不合法回 None。"""
+    s = str(v or "").strip()
+    try:
+        return dt.date(int(s[:-4]) + 1911, int(s[-4:-2]), int(s[-2:])).strftime("%Y%m%d")
+    except ValueError:
+        return None
 
 
 def to_float(v):

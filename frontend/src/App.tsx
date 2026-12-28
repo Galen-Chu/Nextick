@@ -4,6 +4,7 @@ import ErrorBoundary from './components/ErrorBoundary';
 import type { AppConfig, Latest, SystemStatus, Watchlist } from './types';
 import { fmtDateTime } from './format';
 import { pollDelayMs } from './polling';
+import { useAlertEvents } from './useAlertEvents';
 import Overview from './pages/Overview';
 import WatchlistPage from './pages/WatchlistPage';
 // 效能（階段 4）：非首頁延後載入——lightweight-charts 只在個股頁 chunk，
@@ -28,6 +29,7 @@ export default function App() {
   const [themeFilter, setThemeFilter] = useState<string | null>(null);
   const loginRef = useRef<HTMLDivElement>(null);
   const latestRef = useRef<Latest | null>(null);
+  const alertEvents = useAlertEvents(latest !== null && !needLogin);  // 核心資料載入成功＝已登入
 
   const refreshCore = useCallback(async () => {
     try {
@@ -161,7 +163,7 @@ export default function App() {
                 onBack={() => setTab('watchlist')} />
             )}
             {tab === 'market' && <MarketPage />}
-            {tab === 'alerts' && <AlertsPage watchlist={watchlist} />}
+            {tab === 'alerts' && <AlertsPage watchlist={watchlist} events={alertEvents} />}
             {tab === 'model' && <ModelPage watchlist={watchlist} />}
             {tab === 'system' && <SystemPage status={status} />}
           </ErrorBoundary>
