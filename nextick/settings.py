@@ -12,6 +12,7 @@ from pathlib import Path
 MIS_BATCH_MAX = 40
 MIS_PAUSE_MIN = 1.0
 MIS_RETRIES_MAX = 1
+MIS_BUDGET_MAX = 110  # 單輪抓取秒數上限；§9 驗收每輪 ≤ 120 秒，留 10 秒寫入
 
 
 def _env(name: str, default: str = "") -> str:
@@ -35,6 +36,7 @@ class Settings:
     mis_pause: float
     mis_timeout: int
     mis_retries: int
+    mis_budget: int             # 單輪抓取總秒數（夾 30–110）
     gcs_bucket: str             # bars 用；空字串 → f"{gcp_project}-nextick"
     gemini_key: str             # FR-12；空字串 → 樣板摘要（金鑰不進版控/前端，規則 6）
     gemini_model: str
@@ -58,6 +60,8 @@ class Settings:
             mis_pause=max(float(_env("NEXTICK_MIS_PAUSE", "1.0")), MIS_PAUSE_MIN),
             mis_timeout=int(_env("NEXTICK_MIS_TIMEOUT", "30")),
             mis_retries=min(int(_env("NEXTICK_MIS_RETRIES", "1")), MIS_RETRIES_MAX),
+            mis_budget=min(max(int(_env("NEXTICK_MIS_BUDGET", str(MIS_BUDGET_MAX))), 30),
+                           MIS_BUDGET_MAX),
             gcs_bucket=_env("NEXTICK_GCS_BUCKET"),
             gemini_key=_env("NEXTICK_GEMINI_KEY"),
             gemini_model=_env("NEXTICK_GEMINI_MODEL", "gemini-2.5-flash"),

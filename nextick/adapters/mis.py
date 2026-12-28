@@ -23,6 +23,28 @@ MIS_HOME = "https://mis.twse.com.tw/stock/index.jsp"
 MIS_API = "https://mis.twse.com.tw/stock/api/getStockInfo.jsp"
 WARM_TIMEOUT = 12  # 首頁拿 cookie 專用短逾時，避免拖掉整輪 45s（§10 地雷 11）
 WARM_PAUSE = 1.0   # 規則 5：重試間隔 ≥ 1 秒
+MIN_ATTEMPT_SECS = 5  # 單輪剩餘時間低於此值就不再發請求（注定逾時，徒增來源負擔）
+
+
+def _time_left(limit: float, deadline: float) -> float:
+    left = deadline - time.monotonic()
+    if left <= 0:
+        raise TimeoutError("超過單輪時間上限")
+    return min(limit, left)
+
+
+def _read_until(resp, limit: float, deadline: float) -> bytes:
+    """分段讀取，每段前依剩餘時間縮短 socket 逾時——標頭已到但內文卡住或緩慢時也守得住。"""
+    sock = getattr(getattr(getattr(resp, "fp", None), "raw", None), "_sock", None)
+    parts = []
+    while True:
+        left = _time_left(limit, deadline)
+        if sock is not None and sock.fileno() != -1:  # 內文讀完時 http.client 會先關閉 socket
+            sock.settimeout(left)
+        part = resp.read1(65536)
+        if not part:
+            return b"".join(parts)
+        parts.append(part)
 
 
 class Fetcher:
@@ -38,16 +60,23 @@ class Fetcher:
         self.jar = http.cookiejar.CookieJar()
         self.opener = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(self.jar))
 
-    def _get(self, url: str, referer: str | None = None, timeout: int | None = None):
+    def _get(self, url: str, referer: str | None = None, timeout: float | None = None,
+             deadline: float | None = None):
+        """timeout 是「每次等待資料」的上限；deadline（time.monotonic 時刻）是整個請求的上限。"""
         headers = {"User-Agent": UA, "Accept": "application/json, text/plain, */*",
                    "Accept-Language": "zh-TW,zh;q=0.9,en;q=0.8"}
         if referer:
             headers["Referer"] = referer
         req = urllib.request.Request(url, headers=headers)
+        limit = self.timeout if timeout is None else timeout
         t0 = time.monotonic()
         try:
-            with self.opener.open(req, timeout=self.timeout if timeout is None else timeout) as resp:
-                body = resp.read()
+            if deadline is None:
+                with self.opener.open(req, timeout=limit) as resp:
+                    body = resp.read()
+            else:
+                with self.opener.open(req, timeout=_time_left(limit, deadline)) as resp:
+                    body = _read_until(resp, limit, deadline)
         except urllib.error.HTTPError as e:
             raise HttpError(e.code, str(e.reason))
         except Exception as e:  # timeout, DNS, TLS, reset
@@ -70,8 +99,8 @@ class Fetcher:
                     self._sleep(WARM_PAUSE)
         return False
 
-    def get_json(self, url: str, referer: str | None = None):
-        body, secs = self._get(url, referer)
+    def get_json(self, url: str, referer: str | None = None, deadline: float | None = None):
+        body, secs = self._get(url, referer, deadline=deadline)
         text = body.decode("utf-8", errors="replace").strip()
         try:
             return json.loads(text), secs
@@ -85,34 +114,55 @@ class MisAdapter:
     name = "mis"
 
     def __init__(self, fetcher: Fetcher | None = None, batch: int = 40, pause: float = 1.0,
-                 retries: int = 1, timeout: int = 30, sleeper: Callable[[float], None] = time.sleep):
+                 retries: int = 1, timeout: int = 30, sleeper: Callable[[float], None] = time.sleep,
+                 budget: float | None = None, clock: Callable[[], float] = time.monotonic):
+        """budget：從 warm()（或第一次抓取）起算的單輪總秒數上限；None 不限。"""
         self.fetcher = fetcher or Fetcher(timeout=timeout, sleeper=sleeper)
         self.batch = batch
         self.pause = pause
         self.retries = retries
         self._sleep = sleeper
+        self.budget = budget
+        self._clock = clock
+        self._deadline: float | None = None
+
+    def _start_budget(self) -> None:
+        if self.budget is not None and self._deadline is None:
+            self._deadline = self._clock() + self.budget
+
+    def _out_of_time(self) -> bool:
+        return self._deadline is not None and self._deadline - self._clock() < MIN_ATTEMPT_SECS
 
     def warm(self) -> bool:
+        self._start_budget()
         return self.fetcher.warm()
 
     def _mis_batch(self, channel_part: list[str]):
         url = MIS_API + "?" + urllib.parse.urlencode(
             {"ex_ch": "|".join(channel_part), "json": "1", "delay": "0",
              "_": str(int(time.time() * 1000))}, safe="|")
-        data, secs = self.fetcher.get_json(url, referer=MIS_HOME)
+        data, secs = self.fetcher.get_json(url, referer=MIS_HOME, deadline=self._deadline)
         return (data.get("msgArray") or [], secs, data.get("rtcode"))
 
     def fetch_channels(self, channels: list[str]) -> tuple[list[dict], list[dict]]:
         """逐批抓取。回傳 (msgArray 原始項目, 每批 meta)。
 
         403/429 → MisBlocked（本輪停止）；其他錯誤重試 retries 次後放棄該批。
+        單輪時間用完 → 不再發請求，剩餘批次記為失敗（skipped），該輪判 partial、
+        未取得的標的沿用上一筆標「延遲」（規則 3）。
         """
+        self._start_budget()
         items: list[dict] = []
         meta: list[dict] = []
         for part in chunks(channels, self.batch):
             attempt = 0
             while True:
                 attempt += 1
+                if self._out_of_time():
+                    meta.append({"size": len(part), "secs": None, "got": 0, "rtcode": None,
+                                 "attempt": attempt, "status": 0, "skipped": True,
+                                 "error": f"超過單輪時間上限 {self.budget:g} 秒，未發出請求"})
+                    break
                 try:
                     got, secs, rtcode = self._mis_batch(part)
                     meta.append({"size": len(part), "secs": round(secs, 3), "got": len(got),
@@ -126,8 +176,10 @@ class MisAdapter:
                                  "attempt": attempt, "status": e.status, "error": str(e)})
                     if attempt > self.retries:
                         break
-                    self._sleep(self.pause * 2)
-            self._sleep(self.pause)
+                    if not self._out_of_time():
+                        self._sleep(self.pause * 2)
+            if not self._out_of_time():
+                self._sleep(self.pause)
         return items, meta
 
     def resolve_markets(self, codes: list[str]) -> tuple[dict[str, str], list[str], list[dict]]:
@@ -141,7 +193,12 @@ class MisAdapter:
         failed = set()
         for part in chunks(channels, self.batch):
             try:
-                items, _ = self.fetch_channels(list(part))
+                items, meta = self.fetch_channels(list(part))
+                if meta and meta[-1].get("error"):
+                    # 抓取失敗不等於查無代號：下一輪再問，不可當成 tse 存起來
+                    errors.append({"step": "resolve", "status": meta[-1]["status"],
+                                   "error": meta[-1]["error"]})
+                    failed.update(ch.split("_", 1)[1].split(".")[0] for ch in part)
                 for m in items:
                     if m.get("c") and m.get("ex") in ("tse", "otc"):
                         found[m["c"]] = m["ex"]

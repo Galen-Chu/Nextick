@@ -474,3 +474,15 @@ facts 傳 Gemini；既有 gemini fake 簽名加第三參數）。
 3. **順手修正日期相依測試**（`tests/test_api.py`）：`test_bars_30m_from_snapshots` 與 `test_indicators_endpoint` 原以固定 `TRADING_DATE=20261215` 搭配真實 `now_tpe()`，2026-12-25 起滿 10 天超出 API 回看視窗而失敗；改為 `monkeypatch.setattr("nextick.api.app.now_tpe", lambda: NOW)` 保持決定性。
 4. **部署參數調整（待使用者於 Cloud Shell 執行）**：重部署 `nextick-snapshot` 並設定 `NEXTICK_MIS_BATCH=20,NEXTICK_MIS_TIMEOUT=30`（仍守 §4.1 紅線：每批 ≤40、間隔 ≥1s、重試 ≤1 次），生效後連續 2 個交易日再以 `tools/acceptance.py` 驗收。
 
+
+## 2026-12-28　三項優化（單輪時間上限、echarts 升級、文件與部署參數）
+
+1. **單輪抓取上限 110 秒**（`nextick/adapters/mis.py`、`NEXTICK_MIS_BUDGET`）：原本只有逐批逾時，最壞情況（預熱與 6 批全部逾時重試）估計約 400 秒。
+   改為從 `warm()` 起算總時間，剩餘不足 5 秒就不再發請求；未發出的批次在 meta 標 `skipped` 並帶錯誤訊息，該輪判 `partial`。
+   110 秒內仍容得下兩次「逾時後重試成功」。批次、間隔、重試、403/429 規則不變。
+2. **順手修正**：`resolve_markets()` 抓取失敗時，代號原本會被當成「查無」而以上市（tse）存檔，上櫃股會因此一直抓不到；改記為失敗、下一輪再問。
+3. **echarts 5.5→6.1**：修中度 XSS（GHSA-fgmj-fm8m-jvvx），`npm audit` 0 項。以固定資料比對桌機升級前後的熱力圖，外觀一致；提示與點選結果在桌機、手機皆相同。主 bundle 582→609 kB。
+4. **部署參數**：`deploy_jobs.sh` 的 snapshot Job 固定帶每批 20 檔、逾時 30 秒，覆蓋先前手動設的 45 秒。
+5. **測試**：新增單輪上限（假時鐘）與真實 socket 測試。後者抓到一個開發中的錯誤：回應讀完後 http.client 已關閉 socket，再設逾時會丟 `Bad file descriptor`，若上線會讓每批都失敗。
+
+線上探針（2026-12-28）：`/api/health` 正常、受保護端點未登入 401、安全標頭齊全、前端 bundle 與當時的 `main` 建置一致。排程 Job 的部署版本未確認（需 GCP 權限）。

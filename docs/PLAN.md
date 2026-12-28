@@ -1,8 +1,25 @@
 # NexTick — 開發時程規劃
 
-版本：2026-12-15（評估版），2026-12-18 更新現況　狀態：階段 1 已上線（**實機重驗延後**）；優化兩輪＋階段 2、3 全部完成；**階段 4 全部完成（含收尾輪四項優化——大盤 K 線、龍頭 KD、摘要增強、ErrorBoundary/安全標頭，256 測試全過，branch `phase4/polish`），待實機驗收**（見下方「下一步」）
+版本：2026-12-15（評估版），2026-12-28 更新現況
 
-## 下一步（2026-12-18，交接給下一位 Agent）
+## 現況與下一步（2026-12-28）
+
+- **開發**：階段 1–4 全部完成並合併到 `main`。網站已上線，為階段 4 版本；排程 Job 的部署版本需在 GCP 確認。
+- **階段 1 驗收：未通過**（三次）。最近一次 12/23 PASS（10/10）、12/24 FAIL（6/10，最長 199.8 秒），0 次 403/429。
+- **階段 2–4 實機驗收：尚無通過紀錄**，項目見下方「延後的實機驗收清單」。
+- **2026-12-28 優化**（經過見 `docs/HISTORY.md`）：單輪抓取上限 110 秒、echarts 6.1、部署腳本寫入每批 20 檔與逾時 30 秒。
+
+**下一步（使用者，Cloud Shell）**：
+
+1. `git pull && bash deploy/deploy_jobs.sh nextick-517806`：套用 12/25 與 12/28 的修正和抓取參數，不必再另外執行 `jobs update`。
+2. `bash deploy/deploy_service.sh` 重新部署網站（echarts 更新、系統頁說明），用法見 README。
+3. 部署後連續 2 個完整交易日，執行 `python3 tools/acceptance.py nextick-517806`；未通過時用 `tools/diagnose.py` 看批次錯誤。
+4. 階段 1 通過後，依「延後的實機驗收清單」第 4–7 項驗收階段 2–4。
+
+**等資料累積**：量比與龍頭 KD 約需 20 個交易日，模型命中率近 20／60 日同理；沒有數值時如實顯示待補。
+**待使用者決定**：各題材目標比重（Spec §11）。
+
+## 2026-12-18 交接紀錄（階段 2–4 完成項目）
 
 **使用者裁決（2026-12-18）**：暫無時間於 GCP 實機驗收——先開發、離線測試驗收，
 實機驗收項目集中後補（清單見下）。FR-11 日報位置已答覆（Google Drive「ScheduleReport」，
@@ -70,7 +87,7 @@
 2. ✅ 2026-12-19 完成：README 部署**步驟 6** `gcloud firestore fields ttls update expireAt --collection-group=slots --enable-ttl`（首次缺 `--enable-ttl` 報錯，更正後重跑；`ttls list` 顯示 `slots/expireAt` `state: ACTIVE`）。
 3. 階段 1 重驗收：連續 2 個交易日後 `python3 tools/acceptance.py nextick-517806`（§9 標準：每日 ≥9 ok、≤120 秒、0 次 403/429）。
    - **2026-12-22 第二次驗收 FAIL**（12/21 ok 8/10、12/22 5/10；403/429 全 0）：`tools/diagnose.py` 判定主因＝MIS 單批讀取逾時。處置＝`nextick-snapshot` Job 設 `NEXTICK_MIS_TIMEOUT=45`（見 HISTORY 2026-12-22）。
-   - **2026-12-23/24 第三次驗收 FAIL**（12/23 10/10 ok、101/101 全取得、max wall 78.1s、0 blocked → **首次單日 PASS**；12/24 6/10 ok、max wall 199.8s、0 blocked → FAIL；詳見 HISTORY 2026-12-23～24）：發現兩處程式問題並已修正——① `snapshot_job.py` 的 `batch_failed` 誤將「第 1 次逾時但第 2 次重試成功（101/101）」判成 `partial`（改 `has_failed_batch(meta)`）；② `mis.py` 的 `Fetcher.warm()` 共用 45s timeout 且失敗靜默不重試（改專用短逾時 12s＋失敗重試 1 次＋失敗記 `mis_warm`）。另依 12/24 批次大小對照（40 檔 avg 15.5–26.7s vs 21 檔 avg 6.1s），下一步：**Cloud Shell 重新部署 `nextick-snapshot` 並設 `NEXTICK_MIS_BATCH=20,NEXTICK_MIS_TIMEOUT=30`**（仍守 §4.1 紅線），生效後重新起算連續 2 個交易日再跑 `acceptance.py`。
+   - **2026-12-23/24 第三次驗收 FAIL**（12/23 10/10 ok、101/101 全取得、max wall 78.1s、0 blocked → **首次單日 PASS**；12/24 6/10 ok、max wall 199.8s、0 blocked → FAIL；詳見 HISTORY 2026-12-23～24）：發現兩處程式問題並已修正——① `snapshot_job.py` 的 `batch_failed` 誤將「第 1 次逾時但第 2 次重試成功（101/101）」判成 `partial`（改 `has_failed_batch(meta)`）；② `mis.py` 的 `Fetcher.warm()` 共用 45s timeout 且失敗靜默不重試（改專用短逾時 12s＋失敗重試 1 次＋失敗記 `mis_warm`）。另依 12/24 批次大小對照（40 檔 avg 15.5–26.7s vs 21 檔 avg 6.1s），下一步：重新部署（2026-12-28 起 `deploy_jobs.sh` 已內含 `NEXTICK_MIS_BATCH=20,NEXTICK_MIS_TIMEOUT=30`），生效後重新起算連續 2 個交易日再跑 `acceptance.py`。
 4. 部署 eod：`deploy_jobs.sh` 已含 `nextick-eod` Job 與 14:40 排程；非交易日首跑回 `skipped_closed` 屬正常；盤後跑一次確認 `official_close` 覆蓋與代號核對。
    接著跑一次**歷史日 K 回補**（README「歷史日 K 回補」段落，約 25 分鐘；完成後再執行
    一次 `nextick-eod` 讓指標/預測以完整歷史重算——個股頁 MA 序列與回測表即刻有 12 個月資料）。
@@ -170,7 +187,7 @@ curl -s -H "Authorization: Bearer $(gcloud auth print-access-token)" \
 - [x] GCP 專案 ID、區域（預設 `asia-east1`）、帳單連結與 1 元預算告警（§9 階段 0、§11）——2026-12-16 上線 `nextick-517806`、asia-east1
 - [x] 允許登入的 Google 帳號 email（§11）——2026-12-16 已設定
 - [ ] 各題材目標比重（§11；目前只有核心 80–90%、衛星 10–20% 的總原則）
-- [ ] 確認「基準模型預測提前到階段 2 eod_job」建議（上節閘門 2）
+- [x] 確認「基準模型預測提前到階段 2 eod_job」建議（上節閘門 2）——2026-12-18 裁決：提前
 - [ ] 確認投入模式（全職／兼職），日曆即可定案
 
 **Agent**：
