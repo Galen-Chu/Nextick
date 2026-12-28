@@ -160,12 +160,19 @@ def run_eod(settings: Settings | None = None, twse_fetch=None, tpex_fetch=None,
         repo.save_latest(latest)
 
     written = 0
+    bars_ok = True
     for code in codes:
         bar = daily.get(code)
         if bar and bar.get("date") and bar.get("close") is not None:
-            bars.append(code, {"date": bar["date"], "open": bar["open"], "high": bar["high"],
-                               "low": bar["low"], "close": bar["close"],
-                               "volume": bar["volume"]})
+            try:
+                bars.append(code, {"date": bar["date"], "open": bar["open"], "high": bar["high"],
+                                   "low": bar["low"], "close": bar["close"],
+                                   "volume": bar["volume"]})
+            except Exception as e:   # 儲存端問題（如無權限）每檔都會一樣：停止寫入並留下紀錄
+                bars_ok = False
+                run["errors"].append({"step": "bars", "code": code, "error": str(e)[:300]})
+                log(f"  日 K 寫入失敗 → 略過指標與預測：{e}")
+                break
             written += 1
 
     # 日線指標＋基準預測（§5.4 步驟 3–4；預測提前為 §11 2026-12-18 裁決）
@@ -173,7 +180,7 @@ def run_eod(settings: Settings | None = None, twse_fetch=None, tpex_fetch=None,
     predictions_doc = {"date": date, "model": "baseline_v1",
                        "generated_at": now.isoformat(), "predictions": {}}
     ready = 0
-    for code in codes:
+    for code in codes if bars_ok else []:
         hist = bars.load(code)
         if not hist:
             continue
@@ -184,7 +191,8 @@ def run_eod(settings: Settings | None = None, twse_fetch=None, tpex_fetch=None,
         predictions_doc["predictions"][code] = pred
         if pred.get("direction") is not None:
             ready += 1
-    repo.save_indicators(date, indicators_doc)
+    if bars_ok:
+        repo.save_indicators(date, indicators_doc)
     if predictions_doc["predictions"]:
         repo.save_predictions(date, predictions_doc)
 
@@ -274,7 +282,7 @@ def run_eod(settings: Settings | None = None, twse_fetch=None, tpex_fetch=None,
 
     if official == 0:
         status = "failed"
-    elif stale or any(not s.get("ok") for s in sources.values()):
+    elif stale or not bars_ok or any(not s.get("ok") for s in sources.values()):
         status = "partial"
     else:
         status = "ok"

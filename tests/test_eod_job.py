@@ -150,6 +150,23 @@ class TestFailures:
                       repo=traded, bars=bars, now=EOD_NOW, log=lambda *_: None)
         assert run["status"] == "failed"
 
+    def test_bars_storage_denied_is_recorded(self, settings, market_map, traded):
+        """日 K 儲存空間無寫入權限（12/22 起的實例）：官方收盤與摘要照存，狀態 partial 並留紀錄。"""
+        class Denied(LocalBars):
+            calls = 0
+
+            def append(self, code, bar):
+                self.calls += 1
+                raise PermissionError("403 storage.objects.create denied")
+        twse, tpex = split_by_market(bar_map(market_map), market_map)
+        bars = Denied(settings.data_dir / "bars")
+        run = run_eod(settings, twse_fetch=lambda: twse, tpex_fetch=lambda: tpex, repo=traded,
+                      bars=bars, now=EOD_NOW, log=lambda *_: None)
+        assert run["status"] == "partial" and run["official"] == 101 and run["bars"] == 0
+        assert bars.calls == 1 and any(e["step"] == "bars" and "403" in e["error"] for e in run["errors"])
+        assert traded.get_latest()["quotes"]["2330"]["price_kind"] == "official_close"
+        assert traded.load_report("20261215")
+
     def test_one_market_not_published_yet(self, settings, market_map, traded):
         """上櫃還沒出版（空表）：上市照常，上櫃不覆蓋也不可判失效。"""
         twse, _ = split_by_market(bar_map(market_map), market_map)
