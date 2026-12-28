@@ -1,6 +1,5 @@
 """歷史日 K 回補（backfill_job＋history_quotes）測試——不打真實來源。"""
 import datetime as dt
-from dataclasses import replace
 
 import pytest
 
@@ -9,7 +8,6 @@ from nextick.adapters.history_quotes import (
     TPEX_TRADING_STOCK, TWSE_STOCK_DAY, fetch_tpex_month, fetch_twse_month,
     parse_tpex_month, parse_twse_month, roc_date_to_ymd, ym_to_ce_month_start, ym_to_roc)
 from nextick.jobs.backfill_job import TREND_GATE_SESSIONS, month_starts, run_backfill
-from nextick.settings import Settings
 from nextick.storage.bars import LocalBars
 from nextick.storage.local_repo import LocalRepo
 from nextick.util import TPE
@@ -119,31 +117,6 @@ class TestRunBackfill:
         assert run["skipped_no_market"] == 0
         assert repo.list_runs(5)[0]["kind"] == "backfill"
         assert sleeps                                            # 請求間有間隔 sleep
-
-    def test_only_selected_codes(self, setup):
-        """清單擴充：NEXTICK_BACKFILL_CODES 只補指定代號，其他代號一個請求都不發。"""
-        settings, repo, bars, sleeps = setup
-        asked = []
-
-        def spy(payload):
-            inner = fake_fetch(payload)
-            return lambda code, ym: (asked.append(code), inner(code, ym))[1]
-
-        run = run_backfill(replace(settings, backfill_codes=("7750", "3491")), months=2,
-                           twse_fetch=spy(TWSE_PAYLOAD), tpex_fetch=spy(TPEX_PAYLOAD),
-                           repo=repo, bars=bars, sleeper=sleeps.append, now=NOW,
-                           log=lambda *_: None)
-        assert run["status"] == "ok" and set(asked) == {"7750", "3491"} and len(asked) == 4
-        assert bars.load("7750") and bars.load("3491") and bars.load("2330") == []
-
-    def test_selected_code_not_in_watchlist_is_refused(self, setup):
-        settings, repo, bars, sleeps = setup
-        with pytest.raises(ValueError, match="9999"):
-            run_backfill(replace(settings, backfill_codes=("9999",)), repo=repo, bars=bars, now=NOW)
-
-    def test_codes_from_env(self, monkeypatch):
-        monkeypatch.setenv("NEXTICK_BACKFILL_CODES", " 7750, 3491 ,")
-        assert Settings.from_env().backfill_codes == ("7750", "3491")
 
     def test_today_rows_excluded(self, setup):
         settings, repo, bars, sleeps = setup

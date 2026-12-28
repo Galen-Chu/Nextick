@@ -44,7 +44,6 @@ class Settings:
     drive_impersonate: str      # FR-11；Cloud Run 服務帳戶 email（impersonation 用）
     backfill_months: int        # 歷史日 K 回補月數（手動一次性 Job； 夾 3–24）
     backfill_pause: float       # 回補請求間隔秒數（夾 ≥0.5，禮儀：地雷 2）
-    backfill_codes: tuple[str, ...] = ()   # 只回補這些代號（空＝全部）
 
     @classmethod
     def from_env(cls) -> "Settings":
@@ -70,8 +69,6 @@ class Settings:
             drive_impersonate=_env("NEXTICK_DRIVE_IMPERSONATE"),
             backfill_months=min(max(int(_env("NEXTICK_BACKFILL_MONTHS", "12")), 3), 24),
             backfill_pause=max(float(_env("NEXTICK_BACKFILL_PAUSE", "1.0")), 0.5),
-            backfill_codes=tuple(c.strip() for c in _env("NEXTICK_BACKFILL_CODES", "").split(",")
-                                 if c.strip()),
         )
 
 

@@ -26,7 +26,6 @@ API = "https://firestore.googleapis.com/v1/projects/{project}/databases/(default
 OK_MIN = 9          # 每日至少 9 次 ok
 SLOTS_PER_DAY = 10  # 09:00–13:30 每 30 分
 WALL_MAX = 120.0
-LEGACY_EXPECTED = 101  # 2026-12-28 擴充前的 run 沒有 expected 欄位
 STANDARD_SLOTS = {f"{h:02d}{m:02d}" for h in range(9, 14) for m in (0, 30)}
 
 
@@ -53,7 +52,6 @@ def parse_run(fields: dict) -> dict | None:
         "status": status,
         "wall_secs": _val(fields.get("wall_secs") or {}),
         "resolved": _val(fields.get("resolved") or {}),
-        "expected": _val(fields.get("expected") or {}) or LEGACY_EXPECTED,
         "mis_blocked": _val(fields.get("mis_blocked") or {}) or 0,
         "started_at": _val(fields.get("started_at") or {}) or "",
     }
@@ -62,7 +60,7 @@ def parse_run(fields: dict) -> dict | None:
 def _day_report(date: str, runs: list[dict]) -> dict:
     n = len(runs)
     ok = sum(1 for r in runs if r["status"] == "ok")
-    full = sum(1 for r in runs if r["status"] == "ok" and r["resolved"] == r["expected"])
+    full = sum(1 for r in runs if r["status"] == "ok" and r["resolved"] == 101)
     walls = [r["wall_secs"] for r in runs if r["wall_secs"] is not None]
     blocked = sum(r["mis_blocked"] or 0 for r in runs) + \
         sum(1 for r in runs if r["status"] == "blocked")
@@ -124,7 +122,7 @@ def fetch_runs(project: str, limit: int = 300) -> list[dict]:
 def _fmt(report: dict) -> str:
     wall = f"{report['max_wall']:.1f}s" if report["max_wall"] is not None else "-"
     return (f"{report['date']}　輪數 {report['n']:>2}　ok {report['ok']:>2}"
-            f"　全數取得 {report['full']:>2}　最長 {wall:>7}　403/429 {report['blocked']}"
+            f"　101 全取得 {report['full']:>2}　最長 {wall:>7}　403/429 {report['blocked']}"
             f"　→ {report['verdict']}")
 
 

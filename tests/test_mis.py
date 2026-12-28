@@ -134,7 +134,6 @@ def test_deploy_batch_leaves_no_tiny_tail(watchlist):
     n = len(watchlist["unique_codes"])
     assert batch <= 40
     assert n % batch == 0 or n % batch >= batch // 2
-    assert -(-n // batch) <= 5   # 尖峰每批可達 27 秒，第 6 批會撞到單輪 110 秒上限
 
 
 class TestWarm:
