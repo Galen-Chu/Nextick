@@ -77,7 +77,7 @@ export default function WatchlistPage({ latest, watchlist, themeFilter, setTheme
             <tr>
               <Th k="code" label="代號" />
               <Th k="name" label="名稱" />
-              <th>題材</th>
+              <th className="tags-cell">題材</th>
               <Th k="price" label="顯示價" num />
               <th>類型</th>
               <Th k="change_pct" label="漲跌幅" num />

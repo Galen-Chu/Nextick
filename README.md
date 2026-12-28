@@ -33,13 +33,19 @@ NexTick 是獨立專案，參考 [TASK-Schedule](https://github.com/Galen-Chu/TA
 
 ```bash
 python -m venv .venv
-.venv/Scripts/pip install -r requirements-dev.txt   # Windows；Linux/macOS 為 .venv/bin/pip
+.venv/Scripts/pip install -r requirements-dev.lock   # Windows；Linux/macOS 為 .venv/bin/pip
 .venv/Scripts/python -m pytest                      # 離線測試（不連網、不碰 GCP）
 .venv/Scripts/python -m nextick.jobs.snapshot_job   # 跑一輪快照（local 儲存 → data/）
 .venv/Scripts/python -m uvicorn nextick.api.app:app --port 8000   # API＋前端（frontend/dist）
 
 cd frontend
-npm install && npm run build      # 建置前端；npm run dev 可代理 /api 到 127.0.0.1:8000
+npm ci && npm test && npm run build   # Node 24；npm run dev 可代理 /api 到 127.0.0.1:8000
+```
+
+部署與 CI 只安裝 `requirements*.lock` 內的版本。`requirements*.txt` 是允許範圍；改了它或要更新版本時重新產生鎖定檔並一起提交：
+
+```bash
+for f in requirements requirements-dev; do uv pip compile --upgrade --universal --python-version 3.12 --generate-hashes --no-header $f.txt -o $f.lock; done
 ```
 
 環境變數：`NEXTICK_STORAGE`（local/firestore）、`NEXTICK_AUTH_MODE`（none/google）、
@@ -165,7 +171,7 @@ eod_job 每日以 Drive API 取**資料夾內最近修改檔案**的名稱與連
 Cloud Shell（寫到 GCS `bars/daily/`，部署後執行一次即可）：
 
 ```bash
-python3 -m venv .venv && .venv/bin/pip install -r requirements-dev.txt
+python3 -m venv .venv && .venv/bin/pip install -r requirements-dev.lock
 NEXTICK_STORAGE=firestore NEXTICK_GCP_PROJECT=$PROJECT \
 NEXTICK_GCS_BUCKET=$PROJECT-nextick .venv/bin/python -m nextick.jobs.backfill_job
 ```

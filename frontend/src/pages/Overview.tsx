@@ -53,6 +53,7 @@ export default function Overview({ latest, watchlist, ups, downs, flats, onPickT
     }));
     chart.setOption({
       tooltip: {
+        confine: true,  // 手機上提示框不可超出畫面
         formatter: (p: { data: { id?: string } }) => {
           const t = p.data?.id ? themes.get(p.data.id) : null;
           if (!t) return '';
@@ -71,7 +72,7 @@ export default function Overview({ latest, watchlist, ups, downs, flats, onPickT
         nodeClick: false,
         breadcrumb: { show: false },
         top: 8, bottom: 8, left: 8, right: 8,
-        label: { show: true, formatter: (p: { name: string }) => p.name, fontSize: 13, fontWeight: 600 },
+        label: { show: true, formatter: (p: { name: string }) => p.name, fontSize: 13, fontWeight: 600, overflow: 'break' },
         upperLabel: { show: true, height: 22, color: '#546e7a' },
         itemStyle: { borderColor: '#fff', borderWidth: 2, gapWidth: 2 },
         data,
@@ -93,7 +94,7 @@ export default function Overview({ latest, watchlist, ups, downs, flats, onPickT
 
   return (
     <section>
-      <div className="stat-row">
+      <div className="stat-row four">
         <div className="stat up-bg"><div className="num">{ups}</div><div>上漲</div></div>
         <div className="stat down-bg"><div className="num">{downs}</div><div>下跌</div></div>
         <div className="stat"><div className="num">{flats}</div><div>平盤／待補</div></div>

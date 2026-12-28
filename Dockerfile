@@ -1,5 +1,5 @@
 # 多階段：前端 build → Python 執行期（同一映像供 Cloud Run 服務與 Job 使用）
-FROM node:20-slim AS fe
+FROM node:24-slim AS fe
 WORKDIR /fe
 COPY frontend/package*.json ./
 RUN npm ci
@@ -8,8 +8,8 @@ RUN npm run build
 
 FROM python:3.12-slim
 WORKDIR /app
-COPY requirements.txt ./
-RUN pip install --no-cache-dir -r requirements.txt
+COPY requirements.lock ./
+RUN pip install --no-cache-dir --require-hashes -r requirements.lock
 COPY nextick ./nextick
 COPY config ./config
 COPY --from=fe /fe/dist ./frontend/dist
