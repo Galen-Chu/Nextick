@@ -1,6 +1,6 @@
-"""eod_job（§5.4，14:40，盤後）：
+"""eod_job（§5.4，16:30，盤後）：
 
-1. 官方收盤覆蓋：抓證交所／櫃買 OpenAPI 收盤（§4.4），把 latest 的顯示價覆蓋為
+1. 官方收盤覆蓋：抓證交所／櫃買指定日期的全市場收盤（§4.4，`adapters/daily_quotes.py`），把 latest 的顯示價覆蓋為
    `official_close`（§4.3 盤後列）；`last_trade_price` 不動。
 2. 日 K 追加到 bars/daily/{code}.json（GCS／local，冪等）。
 3. 代號核對：觀察清單不在兩份清單 → `securities.active=false`（不自動替換代號）；
@@ -36,7 +36,7 @@ import time
 import uuid
 from functools import partial
 
-from nextick.adapters import tpex_openapi, twse_openapi
+from nextick.adapters import daily_quotes, tpex_openapi, twse_openapi
 from nextick.adapters.base import HttpError
 from nextick.adapters.google_drive import default_token, latest_report_link
 from nextick.domain.alerts import EOD_KINDS, evaluate_eod_rule, triggered_event
@@ -57,8 +57,8 @@ def run_eod(settings: Settings | None = None, twse_fetch=None, tpex_fetch=None,
     settings = settings or Settings.from_env()
     now = now or now_tpe()
     date = date_str(now)
-    twse_fetch = twse_fetch or twse_openapi.fetch_daily
-    tpex_fetch = tpex_fetch or tpex_openapi.fetch_daily
+    twse_fetch = twse_fetch or partial(daily_quotes.fetch_twse, date)
+    tpex_fetch = tpex_fetch or partial(daily_quotes.fetch_tpex, date)
     valuation_fetch = valuation_fetch or twse_openapi.fetch_valuation
     tpex_valuation_fetch = tpex_valuation_fetch or tpex_openapi.fetch_valuation
     revenue_fetch = revenue_fetch or twse_openapi.fetch_monthly_revenue
@@ -96,9 +96,13 @@ def run_eod(settings: Settings | None = None, twse_fetch=None, tpex_fetch=None,
     for name, fetch in (("twse", twse_fetch), ("tpex", tpex_fetch)):
         try:
             rows = fetch()
+            if not rows:   # 不可當成「全部代號都不在清單上」
+                sources[name] = {"ok": False, "codes": 0, "error": "今天的收盤尚未出版"}
+                run["errors"].append({"step": name, "error": sources[name]["error"]})
+                continue
             data_date = max((r["date"] for r in rows.values() if r.get("date")), default=None)
             sources[name] = {"ok": True, "codes": len(rows), "data_date": data_date}
-            if rows and data_date != date:
+            if data_date != date:
                 sources[name]["stale"] = True
                 run["errors"].append({"step": name, "error":
                                       f"來源資料日期為 {data_date or '不明'}，不是今天（{date}）→ 不當成今日收盤"})
@@ -109,9 +113,6 @@ def run_eod(settings: Settings | None = None, twse_fetch=None, tpex_fetch=None,
 
     if not any(s.get("ok") for s in sources.values()):
         log("  兩個盤後來源都失敗 → failed")
-        return finish(status="failed", official=0, bars=0, inactive_count=0, sources=sources)
-    if not daily:
-        run["errors"].append({"step": "eod", "error": "來源回應成功但內容為空（尚未出版？）"})
         return finish(status="failed", official=0, bars=0, inactive_count=0, sources=sources)
 
     # 代號核對（§5.4）：來源失敗的市場跳過，不據此判失效
@@ -210,7 +211,10 @@ def run_eod(settings: Settings | None = None, twse_fetch=None, tpex_fetch=None,
     # 大盤與籌碼（步驟 6，提前於摘要執行——facts 餵給 Gemini／樣板）：best-effort
     if market_fn is None:
         from nextick.jobs.market_update import run_market_update
-        market_fn = lambda: run_market_update(settings=settings, log=log)  # noqa: E731
+        twse_ok = sources["twse"].get("data_date") == date
+        market_fn = partial(run_market_update, settings=settings, log=log,
+                            twse_daily={c: b for c, b in daily.items() if b.get("date") == date}
+                            if twse_ok else None)
     market_facts = None
     try:
         market = market_fn()

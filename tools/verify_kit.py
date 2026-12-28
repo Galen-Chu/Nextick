@@ -56,7 +56,7 @@ check(probe.all_codes() == codes, "probe_gate1.WATCHLIST 的代號與 config/wat
 
 print("4. NexTick_Spec.md 關鍵數字")
 h = (KIT / "NexTick_Spec.md").read_text(encoding="utf-8")
-for needle in ["101 檔", "0,30 9-13 * * 1-5", "40 14 * * 1-5", "批次 40", "price_kind",
+for needle in ["101 檔", "0,30 9-13 * * 1-5", "30 16 * * 1-5", "批次 40", "price_kind",
                "附錄 A：功能需求", "附錄 B：非功能需求", "13. 變更紀錄"]:
     check(needle in h, f"含「{needle}」")
 check("120 檔" not in h, "沒有過時的「120 檔」")

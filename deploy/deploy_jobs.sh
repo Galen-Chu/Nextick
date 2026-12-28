@@ -29,7 +29,7 @@ IMAGE=$(gcloud run jobs describe nextick-snapshot --region "$REGION" --project "
   --format 'value(spec.template.spec.template.spec.containers[0].image)' 2>/dev/null || true)
 if [ -n "$IMAGE" ]; then EOD_SRC=(--image "$IMAGE"); else EOD_SRC=(--source .); fi
 
-echo "→ 部署 nextick-eod Job（14:40 盤後：官方收盤覆蓋、日 K、代號核對）…"
+echo "→ 部署 nextick-eod Job（16:30 盤後：官方收盤覆蓋、日 K、代號核對）…"
 gcloud run jobs deploy nextick-eod \
   "${EOD_SRC[@]}" \
   --region "$REGION" \

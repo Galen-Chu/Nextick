@@ -14,7 +14,7 @@ from nextick.util import TPE
 from fakes import NOW, FakeMisAdapter
 
 TRADING_DATE = "20261215"
-EOD_NOW = dt.datetime(2026, 12, 15, 14, 40, 0, tzinfo=TPE)
+EOD_NOW = dt.datetime(2026, 12, 15, 16, 30, 0, tzinfo=TPE)
 
 
 @pytest.fixture(autouse=True)
@@ -149,6 +149,15 @@ class TestFailures:
         run = run_eod(settings, twse_fetch=lambda: {}, tpex_fetch=lambda: {},
                       repo=traded, bars=bars, now=EOD_NOW, log=lambda *_: None)
         assert run["status"] == "failed"
+
+    def test_one_market_not_published_yet(self, settings, market_map, traded):
+        """上櫃還沒出版（空表）：上市照常，上櫃不覆蓋也不可判失效。"""
+        twse, _ = split_by_market(bar_map(market_map), market_map)
+        run = run_eod(settings, twse_fetch=lambda: twse, tpex_fetch=lambda: {}, repo=traded,
+                      bars=LocalBars(settings.data_dir / "bars"), now=EOD_NOW, log=lambda *_: None)
+        assert run["status"] == "partial" and run["inactive"] == []
+        assert "尚未出版" in run["sources"]["tpex"]["error"]
+        assert traded.load_securities()["3081"]["active"] is True
 
     def test_skipped_when_no_snapshot_today(self, settings, market_map, traded):
         bars = LocalBars(settings.data_dir / "bars")

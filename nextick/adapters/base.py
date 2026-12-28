@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import datetime as dt
+import gzip
 import json
 import time
 import urllib.request
@@ -33,7 +34,7 @@ class MisBlocked(AdapterError):
 def http_get_json(url: str, timeout: int = 30, headers: dict | None = None):
     """GET → (json, 耗時秒)。給盤後 OpenAPI 等「拿一次就走」的來源用；
     失敗一律 HttpError（含逾時、非 JSON）。headers 可疊 Bearer 等（FR-11 Drive）。"""
-    hdrs = {"User-Agent": UA, "Accept": "application/json"}
+    hdrs = {"User-Agent": UA, "Accept": "application/json", "Accept-Encoding": "gzip"}
     if headers:
         hdrs.update(headers)
     req = urllib.request.Request(url, headers=hdrs)
@@ -41,9 +42,11 @@ def http_get_json(url: str, timeout: int = 30, headers: dict | None = None):
     try:
         with urllib.request.urlopen(req, timeout=timeout) as resp:
             body = resp.read()
+        if body[:2] == b"\x1f\x8b":   # 櫃買全市場收盤 2 MB → 0.36 MB，明顯減少逾時
+            body = gzip.decompress(body)
     except urllib.error.HTTPError as e:
         raise HttpError(e.code, str(e.reason)) from e
-    except Exception as e:  # timeout, DNS, TLS
+    except Exception as e:  # timeout, DNS, TLS, 傳輸中斷
         raise HttpError(0, f"{type(e).__name__}: {e}") from e
     try:
         return json.loads(body.decode("utf-8", errors="replace")), time.monotonic() - t0
@@ -67,15 +70,6 @@ def http_post_json(url: str, payload: dict, timeout: int = 30) -> dict:
         return json.loads(body.decode("utf-8", errors="replace"))
     except json.JSONDecodeError as e:
         raise HttpError(0, f"non-JSON response ({body[:60]!r})") from e
-
-
-def roc_compact_to_ymd(v) -> str | None:
-    """'1151224' → '20261224'（OpenAPI 每列的民國日期）；缺值或不合法回 None。"""
-    s = str(v or "").strip()
-    try:
-        return dt.date(int(s[:-4]) + 1911, int(s[-4:-2]), int(s[-2:])).strftime("%Y%m%d")
-    except ValueError:
-        return None
 
 
 def to_float(v):
