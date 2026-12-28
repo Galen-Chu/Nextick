@@ -21,6 +21,7 @@ from nextick import __version__
 from nextick.api.auth import build_auth
 from nextick.domain.alerts import EOD_KINDS, KIND_LABELS, SNAPSHOT_KINDS
 from nextick.domain.evaluation import evaluate_predictions
+from nextick.domain.freshness import late_notice
 from nextick.domain.indicators import indicator_series
 from nextick.vendor.task_schedule.backtest import backtest_summary
 from nextick.domain.market import chips_panel, sectors_panel, taiex_panel, taiex_series
@@ -152,7 +153,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         doc = app.state.repo.get_latest()
         if doc is None:
             return {"empty": True, "reason": "尚無快照（等待盤中 Job 或休市）"}
-        return doc
+        late = late_notice(now_tpe(), doc.get("generated_at"), lambda: app.state.repo.list_runs(20))
+        return {**doc, "late": late}
 
     @app.get("/api/watchlist", dependencies=[Depends(auth)])
     def watchlist():

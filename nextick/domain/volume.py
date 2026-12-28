@@ -57,7 +57,10 @@ def build_baseline(day_slots: dict[str, list[dict]]) -> dict | None:
             seen_slots.add(slot)
             slot_days[slot] = slot_days.get(slot, 0) + 1
             for code in codes:
-                v = ((doc.get("quotes") or {}).get(code) or {}).get("cum_volume_lots")
+                q = (doc.get("quotes") or {}).get(code) or {}
+                v = q.get("cum_volume_lots")
+                if q.get("price_kind") == "stale":
+                    continue   # 沿用上一筆（開盤時是前一天全日量），不是這個時點的量
                 if v is None or not isinstance(v, (int, float)) or v < 0:
                     continue
                 sums.setdefault(slot, {}).setdefault(code, 0.0)
@@ -75,6 +78,9 @@ def attach_volume_flags(quotes: dict[str, dict], baseline: dict, slot: str) -> i
 
     基準未就緒／該時點不在基準／參與天數不足／分母為 0 → 不標（不捏造）。
     """
+    for q in (q for q in quotes.values() if q.get("price_kind") == "stale"):   # 累計量與舊標記都屬於上一筆，不可當成這個時點的
+        q.pop("vol_ratio", None)
+        q.pop("vol_spike", None)
     if not (baseline or {}).get("ready"):
         return 0
     slot_avg = (baseline.get("slots") or {}).get(slot) or {}
@@ -85,7 +91,7 @@ def attach_volume_flags(quotes: dict[str, dict], baseline: dict, slot: str) -> i
     for code, q in quotes.items():
         base = slot_avg.get(code)
         cum = q.get("cum_volume_lots")
-        if not base or cum is None:
+        if not base or cum is None or q.get("price_kind") == "stale":
             continue
         ratio = cum / base
         q["vol_ratio"] = round(ratio, 2)

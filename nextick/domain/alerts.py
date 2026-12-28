@@ -2,7 +2,7 @@
 
 規則種類（kind）：
 - snapshot 盤中評估：`price_above`／`price_below`（顯示價，stale 不觸發——規則 3：
-  不用延遲資料誤報）、`change_pct_above`／`change_pct_below`（對昨收）
+  不用延遲資料誤報）、`change_pct_above`／`change_pct_below`（對昨收，stale 同樣不觸發）
 - eod 盤後評估：`rsi_above`／`rsi_below`（RSI14）、`kd_golden`／`kd_dead`（KD 交叉）
 
 同一規則同一天只觸發一次（job 層以事件檔去重），避免 10 個時段重複通知。
@@ -27,9 +27,9 @@ def evaluate_snapshot_rule(rule: dict, quote: dict) -> bool:
     kind = rule["kind"]
     if kind not in SNAPSHOT_KINDS or not rule.get("active", True):
         return False
+    if quote.get("price") is None or quote.get("price_kind") in ("stale", None):
+        return False  # 延遲／待補不觸發（規則 3）：漲跌幅也是上一筆的
     if kind.startswith("price"):
-        if quote.get("price") is None or quote.get("price_kind") in ("stale", None):
-            return False  # 延遲／待補不觸發（規則 3）
         return _hit(kind, quote["price"], float(rule["value"]))
     chg = quote.get("change_pct")
     return chg is not None and _hit(kind, chg, float(rule["value"]))

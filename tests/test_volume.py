@@ -105,3 +105,21 @@ class TestAttach:
         base0["slots"]["1030"]["2330"] = 0.0
         attach_volume_flags(q4, base0, "1030")
         assert "vol_ratio" not in q4["2330"]             # 分母 0 不除
+
+
+class TestStaleVolume:
+    """延遲報價的累計量屬於上一筆（開盤時是前一天全日量），不可與今天同時點比較。"""
+
+    def test_stale_quote_gets_no_ratio(self):
+        base = {"ready": True, "slots": {"0900": {"2330": 800.0}}, "slot_days": {"0900": 20}}
+        # 沿用上一筆時，連上一輪算好的標記也不可留著
+        q = {"2330": {"cum_volume_lots": 50000, "price_kind": "stale", "vol_ratio": 3.0, "vol_spike": True}}
+        assert attach_volume_flags(q, base, "0900") == 0
+        assert "vol_ratio" not in q["2330"] and "vol_spike" not in q["2330"]
+
+    def test_stale_quotes_excluded_from_baseline(self):
+        def doc(vol, kind):
+            return [{"slot": "0900", "quotes": {"2330": {"cum_volume_lots": vol, "price_kind": kind}}}]
+        days = {f"202611{i:02d}": doc(100, "last") for i in range(1, 21)}
+        days["20261120"] = doc(90000, "stale")
+        assert build_baseline(days)["slots"]["0900"]["2330"] == 100

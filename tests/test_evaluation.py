@@ -95,3 +95,32 @@ class TestEvaluate:
         assert by_code["2330"]["hit_rate"] == 1.0 and by_code["2330"]["n"] == 3
         assert by_code["3081"]["hit_rate"] == 0.0
         assert out["n"] == 6
+
+
+class TestWindowsAreTradingDays:
+    """一天就有上百檔預測：視窗與門檻以交易日計，不以筆數計（§6、關卡 3）。"""
+
+    @staticmethod
+    def build(days, hit_from):
+        """50 檔、每天收盤漲跌交替；第 hit_from 天起全中，之前全錯。"""
+        dates = seq_dates(days + 1)
+        codes = [f"{i:04d}" for i in range(50)]
+        bars = {c: [bar(d, 100 + (i + k) % 2) for i, d in enumerate(dates)] for k, c in enumerate(codes)}
+        preds = {}
+        for i, d in enumerate(dates[:-1]):
+            up = {c: bars[c][i + 1]["close"] > bars[c][i]["close"] for c in codes}
+            preds[d] = {c: {"direction": "up" if up[c] == (i >= hit_from) else "down"} for c in codes}
+        return evaluate_predictions(docs_from_preds(preds), bars)
+
+    def test_one_day_of_many_codes_is_not_enough(self):
+        out = self.build(days=1, hit_from=0)
+        assert out["n"] == 50 and out["n_days"] == 1 and out["hit_rate"] == 1.0
+        assert out["verdict"] == "insufficient"
+
+    def test_verdict_after_twenty_days(self):
+        assert self.build(days=19, hit_from=0)["verdict"] == "insufficient"
+        assert self.build(days=20, hit_from=0)["verdict"] == "above_baseline"
+
+    def test_recent_window_covers_twenty_days(self):
+        out = self.build(days=30, hit_from=20)          # 最近 20 天：前 10 天全錯、後 10 天全中
+        assert out["hit_rate_20"] == 0.5

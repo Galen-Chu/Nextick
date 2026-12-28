@@ -67,3 +67,12 @@ class TestEventShape:
     def test_kd_message(self):
         msg = rule_message(rule("kd_golden", 0), "2330", "樣本", 45.2)
         assert "黃金交叉" in msg
+
+
+def test_carried_quote_does_not_trigger_change_pct():
+    """延遲報價的漲跌幅是上一筆（開盤時就是前一天）的，不可拿來發今天的警示。"""
+    q = {"price": 110, "change_pct": 10.0}
+    r = {"kind": "change_pct_above", "value": 6, "active": True}
+    assert evaluate_snapshot_rule(r, {**q, "price_kind": "last"})
+    assert not evaluate_snapshot_rule(r, {**q, "price_kind": "stale"})
+    assert not evaluate_snapshot_rule(r, {**q, "price_kind": None})

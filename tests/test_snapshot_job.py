@@ -350,3 +350,25 @@ class TestVolumeSpike:
         run = run_snapshot(settings, adapter=make_adapter(market_map), repo=repo,
                            now=NOW, log=lambda *_: None)
         assert run.get("alerts", 0) == 0
+
+
+def test_run_after_official_close_keeps_it(settings, market_map):
+    """盤後部署會試跑一次：官方收盤已套用時不可被盤中報價蓋掉，也不必再打擾來源。"""
+    repo = LocalRepo(settings.data_dir)
+    run_snapshot(settings, adapter=FakeMisAdapter(market_map, "20261215"), repo=repo, now=NOW, log=lambda *_: None)
+    latest = repo.get_latest()
+    latest["quotes"]["2330"].update(price=123.5, price_kind="official_close")
+    latest["eod"] = {"date": "20261215"}
+    repo.save_latest(latest)
+
+    class NoFetch:
+        def __getattr__(self, name):
+            raise AssertionError(f"不該呼叫來源：{name}")
+
+    run = run_snapshot(settings, adapter=NoFetch(), repo=repo, now=NOW.replace(hour=20), log=lambda *_: None)
+    assert run["status"] == "skipped_closed" and exit_code(run["status"]) == 0
+    assert repo.get_latest() == latest
+    # 隔天照常抓
+    nxt = NOW + dt.timedelta(days=1)
+    run = run_snapshot(settings, adapter=FakeMisAdapter(market_map, "20261216"), repo=repo, now=nxt, log=lambda *_: None)
+    assert run["status"] == "ok" and repo.get_latest()["date"] == "20261216"
