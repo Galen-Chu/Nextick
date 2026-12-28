@@ -1,5 +1,5 @@
-import { useEffect, useState } from 'react';
-import { apiGet } from '../api';
+import { useApi } from '../useApi';
+import LoadError, { emptyText } from '../components/LoadError';
 import type { Watchlist } from '../types';
 import { fmtDateTime, pctClass } from '../format';
 
@@ -33,15 +33,10 @@ function pct(v: number | null | undefined): string {
 }
 
 export default function ModelPage({ watchlist }: { watchlist: Watchlist | null }) {
-  const [ev, setEv] = useState<Evaluation | null>(null);
-  const [report, setReport] = useState<ReportDoc | null>(null);
-  const [preds, setPreds] = useState<PredictionsDoc | null>(null);
-
-  useEffect(() => {
-    apiGet<Evaluation>('/api/evaluation').then(setEv).catch(() => { });
-    apiGet<ReportDoc>('/api/reports/latest').then(setReport).catch(() => { });
-    apiGet<PredictionsDoc>('/api/predictions/latest').then(setPreds).catch(() => { });
-  }, []);
+  const evS = useApi<Evaluation>('/api/evaluation');
+  const reportS = useApi<ReportDoc>('/api/reports/latest');
+  const predsS = useApi<PredictionsDoc>('/api/predictions/latest');
+  const ev = evS.data, report = reportS.data, preds = predsS.data;
 
   const nameOf = (code: string) => {
     for (const t of watchlist?.themes ?? []) {
@@ -56,6 +51,7 @@ export default function ModelPage({ watchlist }: { watchlist: Watchlist | null }
 
   return (
     <section>
+      <LoadError items={[['模型評估', evS], ['題材摘要', reportS], ['最近預測', predsS]]} />
       <div className="stat-row">
         <div className="stat"><div className="num sm">{ev ? pct(ev.hit_rate) : '—'}</div><div>整體命中率（{ev?.n ?? 0} 筆）</div></div>
         <div className="stat"><div className="num sm">{ev ? pct(ev.hit_rate_20) : '—'}</div><div>近 20 筆</div></div>
@@ -73,7 +69,7 @@ export default function ModelPage({ watchlist }: { watchlist: Watchlist | null }
       <h2 className="section-title">每日題材摘要（{report?.date ?? '—'}，{report?.model === 'gemini' ? 'Gemini' : report?.model === 'template' ? '樣板' : report?.model ?? ''}）</h2>
       {report?.summary
         ? <p className="report-text">{report.summary}<span className="dim">（{fmtDateTime(report.generated_at ?? '')}）</span></p>
-        : <p className="dim">尚無摘要（等待 eod_job；Gemini key 未設時以樣板產生）。</p>}
+        : <p className="dim">{emptyText(reportS, '尚無摘要（等待 eod_job；Gemini key 未設時以樣板產生）。')}</p>}
       {report && !report.empty && (
         report.daily_report?.url ? (
           <p className="report-text">
@@ -90,7 +86,7 @@ export default function ModelPage({ watchlist }: { watchlist: Watchlist | null }
 
       <h2 className="section-title">最近一輪預測（{preds?.date ?? '—'}，{preds?.model ?? ''}）</h2>
       {preds?.empty || latestPreds.length === 0 ? (
-        <p className="dim">尚無預測——趨勢判定需 ≥65 個交易日日 K，上線初期屬預期。</p>
+        <p className="dim">{emptyText(predsS, '尚無預測——趨勢判定需 ≥65 個交易日日 K，上線初期屬預期。')}</p>
       ) : (
         <p className="report-text">
           共 {latestPreds.length} 檔：看漲 {upCount}、看跌 {downCount}、
@@ -115,7 +111,7 @@ export default function ModelPage({ watchlist }: { watchlist: Watchlist | null }
               </tr>
             ))}
             {(ev?.codes ?? []).length === 0 && (
-              <tr><td colSpan={5} className="empty-row">尚無可評估樣本（預測與日 K 都在累積中）</td></tr>
+              <tr><td colSpan={5} className="empty-row">{emptyText(evS, '尚無可評估樣本（預測與日 K 都在累積中）')}</td></tr>
             )}
           </tbody>
         </table>

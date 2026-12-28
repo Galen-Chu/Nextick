@@ -1,5 +1,7 @@
-import { useCallback, useEffect, useState } from 'react';
-import { apiGet, apiSend } from '../api';
+import { useState } from 'react';
+import { apiSend, errorText } from '../api';
+import { useApi } from '../useApi';
+import LoadError, { emptyText } from '../components/LoadError';
 import type { AlertEvent, AlertRule, Watchlist } from '../types';
 import { fmtDateTime } from '../format';
 
@@ -16,8 +18,12 @@ const KIND_OPTIONS: { kind: string; label: string; hint: string }[] = [
 ];
 
 /** events 由 App 層輪詢（useAlertEvents）：離開本頁仍會通知。 */
-export default function AlertsPage({ watchlist, events }: { watchlist: Watchlist | null; events: AlertEvent[] }) {
-  const [rules, setRules] = useState<AlertRule[]>([]);
+interface Props { watchlist: Watchlist | null; events: AlertEvent[]; eventsError: string | null }
+
+export default function AlertsPage({ watchlist, events, eventsError }: Props) {
+  const rulesS = useApi<{ rules: AlertRule[] }>('/api/alerts/rules');
+  const rules = rulesS.data?.rules ?? [];
+  const loadRules = rulesS.reload;
   const [code, setCode] = useState(watchlist?.themes[0]?.codes[0] ?? '2330');
   const [kind, setKind] = useState('price_above');
   const [value, setValue] = useState('');
@@ -25,15 +31,6 @@ export default function AlertsPage({ watchlist, events }: { watchlist: Watchlist
   const [error, setError] = useState('');
   const [permission, setPermission] = useState<string>(
     typeof Notification !== 'undefined' ? Notification.permission : 'unsupported');
-
-  const loadRules = useCallback(async () => {
-    try { setRules((await apiGet<{ rules: AlertRule[] }>('/api/alerts/rules')).rules); }
-    catch { /* 保留上一筆 */ }
-  }, []);
-
-  useEffect(() => {
-    loadRules();
-  }, [loadRules]);
 
   const create = async () => {
     setError('');
@@ -44,20 +41,24 @@ export default function AlertsPage({ watchlist, events }: { watchlist: Watchlist
     try {
       await apiSend('/api/alerts/rules', 'POST', { code, kind, value: v, note });
       setValue(''); setNote('');
-      await loadRules();
+      loadRules();
     } catch (e) {
-      setError(String(e));
+      setError(`新增失敗：${errorText(e)}`);
     }
   };
 
   const toggle = async (r: AlertRule) => {
-    await apiSend(`/api/alerts/rules/${r.id}`, 'PUT', { active: !r.active }).catch(() => { });
-    await loadRules();
+    setError('');
+    await apiSend(`/api/alerts/rules/${r.id}`, 'PUT', { active: !r.active })
+      .catch((e) => setError(`${r.active ? '停用' : '啟用'}失敗：${errorText(e)}`));
+    loadRules();
   };
 
   const remove = async (r: AlertRule) => {
-    await apiSend(`/api/alerts/rules/${r.id}`, 'DELETE').catch(() => { });
-    await loadRules();
+    setError('');
+    await apiSend(`/api/alerts/rules/${r.id}`, 'DELETE')
+      .catch((e) => setError(`刪除失敗：${errorText(e)}`));
+    loadRules();
   };
 
   const askPermission = async () => {
@@ -70,6 +71,8 @@ export default function AlertsPage({ watchlist, events }: { watchlist: Watchlist
 
   return (
     <section>
+      <LoadError items={[['警示規則', rulesS]]} />
+      {eventsError && <div className="banner warn" role="alert">觸發事件更新失敗（{eventsError}），期間不會跳通知；每 60 秒自動重試。</div>}
       <div className="stat-row">
         <div className="stat"><div className="num sm">{rules.filter((r) => r.active).length}/{rules.length}</div><div>啟用中規則</div></div>
         <div className="stat"><div className="num sm">{events.length}</div><div>近 3 日事件</div></div>
@@ -118,7 +121,7 @@ export default function AlertsPage({ watchlist, events }: { watchlist: Watchlist
                 </td>
               </tr>
             ))}
-            {rules.length === 0 && <tr><td colSpan={5} className="empty-row">尚無規則</td></tr>}
+            {rules.length === 0 && <tr><td colSpan={5} className="empty-row">{emptyText(rulesS, '尚無規則')}</td></tr>}
           </tbody>
         </table>
       </div>
@@ -131,7 +134,7 @@ export default function AlertsPage({ watchlist, events }: { watchlist: Watchlist
             {events.map((e) => (
               <tr key={e.id}><td className="mono">{fmtDateTime(e.ts)}</td><td>{e.message}</td></tr>
             ))}
-            {events.length === 0 && <tr><td colSpan={2} className="empty-row">尚無事件</td></tr>}
+            {events.length === 0 && <tr><td colSpan={2} className="empty-row">{eventsError ? '讀取失敗' : '尚無事件'}</td></tr>}
           </tbody>
         </table>
       </div>

@@ -16,8 +16,9 @@ export function inMarketHoursTPE(): boolean {
   return t.getDay() >= 1 && t.getDay() <= 5 && mins >= 9 * 60 && mins <= 13 * 60 + 30;
 }
 
-export function pollDelayMs(generatedAt?: string | null): number {
+/** failed＝剛才讀取失敗：不論盤中盤後都 60 秒後再試，不等 5 分鐘。 */
+export function pollDelayMs(generatedAt?: string | null, failed = false): number {
   const gen = generatedAt ? Date.parse(generatedAt) : NaN;
   const fresh = Number.isFinite(gen) && Date.now() - gen < STALE_AFTER_MS;
-  return inMarketHoursTPE() || fresh ? POLL_ACTIVE_MS : POLL_IDLE_MS;
+  return failed || inMarketHoursTPE() || fresh ? POLL_ACTIVE_MS : POLL_IDLE_MS;
 }

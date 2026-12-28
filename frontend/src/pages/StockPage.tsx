@@ -1,6 +1,7 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { ColorType, createChart } from 'lightweight-charts';
-import { apiGet } from '../api';
+import { useApi } from '../useApi';
+import LoadError, { emptyText } from '../components/LoadError';
 import type { BarsResponse, IndicatorSnapshot, Quote } from '../types';
 import { fmtPct, fmtPrice, fmtVolume, pctClass } from '../format';
 import PriceKindTag from '../components/PriceKindTag';
@@ -50,36 +51,16 @@ interface Props {
 
 export default function StockPage({ code, quote, onBack }: Props) {
   const [mode, setMode] = useState<'30m' | '1d'>('30m');
-  const [bars, setBars] = useState<BarsResponse | null>(null);
-  const [ind, setInd] = useState<(IndicatorSnapshot & { series?: SeriesPayload }) | null>(null);
-  const [fund, setFund] = useState<Fundamentals | null>(null);
-  const [bt, setBt] = useState<BacktestDoc | null>(null);
+  const api = `/api/securities/${code}`;
+  const barsS = useApi<BarsResponse>(`${api}/bars?interval=${mode}&days=${mode === '30m' ? 5 : 90}`);
+  const indS = useApi<IndicatorSnapshot & { series?: SeriesPayload }>(`${api}/indicators?series=1`);
+  const fundS = useApi<Fundamentals>(`${api}/fundamentals`);
+  const btS = useApi<BacktestDoc>(`${api}/backtest`);
+  const bars = barsS.data, ind = indS.data, fund = fundS.data, bt = btS.data;
   const [show, setShow] = useState({ ma5: false, ma20: true, ma60: false, rsi: true, kd: false });
   const chartRef = useRef<HTMLDivElement>(null);
   const rsiRef = useRef<HTMLDivElement>(null);
   const kdRef = useRef<HTMLDivElement>(null);
-
-  const loadBars = useCallback(async (m: '30m' | '1d') => {
-    try {
-      setBars(await apiGet<BarsResponse>(
-        `/api/securities/${code}/bars?interval=${m}&days=${m === '30m' ? 5 : 90}`));
-    } catch { /* 保留上一筆 */ }
-  }, [code]);
-
-  useEffect(() => {
-    setBars(null);
-    loadBars(mode);
-  }, [mode, loadBars]);
-
-  useEffect(() => {
-    apiGet<IndicatorSnapshot & { series?: SeriesPayload }>(
-      `/api/securities/${code}/indicators?series=1`)
-      .then(setInd).catch(() => { /* 指標待 eod 累積 */ });
-    apiGet<Fundamentals>(`/api/securities/${code}/fundamentals`)
-      .then(setFund).catch(() => { });
-    apiGet<BacktestDoc>(`/api/securities/${code}/backtest`)
-      .then(setBt).catch(() => { /* 回測待日 K 累積 */ });
-  }, [code]);
 
   const series = ind?.series;
   const maData = (key: 'ma5' | 'ma20' | 'ma60') => (series?.dates ?? [])
@@ -185,6 +166,7 @@ export default function StockPage({ code, quote, onBack }: Props) {
 
   return (
     <section>
+      <LoadError items={[['走勢圖', barsS], ['日線指標', indS], ['基本面', fundS], ['策略回測', btS]]} />
       <div className="stock-head">
         <button className="ghost" onClick={onBack}>← 回觀察清單</button>
         <div>
@@ -229,7 +211,7 @@ export default function StockPage({ code, quote, onBack }: Props) {
 
       <h2 className="section-title">日線指標（最近盤後{ind?.date ? `，${ind.bar_date ?? ind.date}` : ''}）</h2>
       {!ind || !ind.ready ? (
-        <p className="dim">指標待 eod_job 累積日 K 後出現（趨勢判定需 ≥65 個交易日）。</p>
+        <p className="dim">{emptyText(indS, '指標待 eod_job 累積日 K 後出現（趨勢判定需 ≥65 個交易日）。')}</p>
       ) : (
         <div className="chip-row">
           <span className="chip">均線：{ind.ma_arrangement ?? '待補'}</span>
@@ -266,15 +248,14 @@ export default function StockPage({ code, quote, onBack }: Props) {
         </div>
       ) : (
         <p className="dim">
-          待補（上市估值＝證交所 BWIBBU_ALL、上櫃估值＝櫃買 peratio、月營收＝MOPS t187ap05，
-          皆由 eod_job 盤後寫入；當日來源失敗或缺值如實顯示待補）。
+          {emptyText(fundS, '待補（上市估值＝證交所 BWIBBU_ALL、上櫃估值＝櫃買 peratio、月營收＝MOPS t187ap05，皆由 eod_job 盤後寫入；當日來源失敗或缺值如實顯示待補）。')}
         </p>
       )}
 
       <h2 className="section-title">策略回測（六票趨勢，前瞻 {bt?.horizon ?? 20} 日）</h2>
       {bt?.empty || !bt?.all ? (
         <p className="dim">
-          {bt?.reason ?? '日 K 樣本不足（回測需 ≥ 105 個交易日，自 eod_job 上線起累積）。'}
+          {bt?.reason ?? emptyText(btS, '日 K 樣本不足（回測需 ≥ 105 個交易日，自 eod_job 上線起累積）。')}
         </p>
       ) : (
         <>

@@ -1,6 +1,7 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef } from 'react';
 import { ColorType, createChart } from 'lightweight-charts';
-import { apiGet } from '../api';
+import { useApi } from '../useApi';
+import LoadError, { emptyText } from '../components/LoadError';
 import { fmtPct, pctClass } from '../format';
 
 interface TaiexPanel {
@@ -76,13 +77,10 @@ function LeaderCell({ s }: { s: SectorRow }) {
 }
 
 export default function MarketPage() {
-  const [m, setM] = useState<MarketDoc | null>(null);
+  const market = useApi<MarketDoc>('/api/market?series=1');
+  const m = market.data;
   const chartRef = useRef<HTMLDivElement>(null);
   const series = m?.series;
-
-  useEffect(() => {
-    apiGet<MarketDoc>('/api/market?series=1').then(setM).catch(() => { });
-  }, []);
 
   // 加權指數日 K：K 棒＋MA20／MA60 疊圖＋成交值（億元）直條
   useEffect(() => {
@@ -131,6 +129,7 @@ export default function MarketPage() {
 
   return (
     <section>
+      <LoadError items={[['大盤資料', market]]} />
       <div className="stat-row">
         <div className="stat">
           <div className={`num sm ${t?.chg_pct != null ? pctClass(t.chg_pct) : ''}`}>
@@ -162,7 +161,7 @@ export default function MarketPage() {
           <span className="chip">量比：{t.vol_ratio != null ? t.vol_ratio.toFixed(2) : '待補'}</span>
         </div>
       )}
-      {!t && <p className="dim">尚無大盤資料（eod_job 步驟 6 每日更新；首次部署後出現）。</p>}
+      {!t && <p className="dim">{emptyText(market, '尚無大盤資料（eod_job 步驟 6 每日更新；首次部署後出現）。')}</p>}
 
       {series && series.dates.length > 0 ? (
         <>
@@ -210,7 +209,7 @@ export default function MarketPage() {
           )}
         </div>
       ) : (
-        <p className="dim">尚無籌碼資料（eod_job 步驟 6 每日更新；各子項來源失敗時如實顯示待補）。</p>
+        <p className="dim">{emptyText(market, '尚無籌碼資料（eod_job 步驟 6 每日更新；各子項來源失敗時如實顯示待補）。')}</p>
       )}
 
       <h2 className="section-title">類股（32 產業，依當日漲跌）</h2>
@@ -237,7 +236,7 @@ export default function MarketPage() {
           </table>
         </div>
       ) : (
-        <p className="dim">尚無類股資料（eod_job 步驟 6 每日累積；RS 與 5／20 日報酬需歷史）。</p>
+        <p className="dim">{emptyText(market, '尚無類股資料（eod_job 步驟 6 每日累積；RS 與 5／20 日報酬需歷史）。')}</p>
       )}
       <div className="notes">
         <p>· 資料為最近盤後（eod_job 更新）；加權指數指標與個股同一套六票趨勢參數，可比較。</p>

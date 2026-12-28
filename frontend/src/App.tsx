@@ -1,5 +1,5 @@
 import { Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react';
-import { apiGet, clearToken, getToken, setToken, unauthorizedEvent } from './api';
+import { ApiError, apiGet, clearToken, errorText, getToken, setToken, unauthorizedEvent } from './api';
 import ErrorBoundary from './components/ErrorBoundary';
 import type { AppConfig, Latest, SystemStatus, Watchlist } from './types';
 import { fmtDateTime } from './format';
@@ -23,15 +23,17 @@ export default function App() {
   const [latest, setLatest] = useState<Latest | null>(null);
   const [watchlist, setWatchlist] = useState<Watchlist | null>(null);
   const [status, setStatus] = useState<SystemStatus | null>(null);
+  const [coreError, setCoreError] = useState<string | null>(null);
+  const [statusError, setStatusError] = useState<string | null>(null);
   const [needLogin, setNeedLogin] = useState(false);
   const [config, setConfig] = useState<AppConfig | null>(null);
   const [loadedAt, setLoadedAt] = useState<Date | null>(null);
   const [themeFilter, setThemeFilter] = useState<string | null>(null);
   const loginRef = useRef<HTMLDivElement>(null);
   const latestRef = useRef<Latest | null>(null);
-  const alertEvents = useAlertEvents(latest !== null && !needLogin);  // 核心資料載入成功＝已登入
+  const alerts = useAlertEvents(latest !== null && !needLogin);  // 核心資料載入成功＝已登入
 
-  const refreshCore = useCallback(async () => {
+  const refreshCore = useCallback(async (): Promise<boolean> => {
     try {
       const [l, w] = await Promise.all([
         apiGet<Latest>('/api/latest'),
@@ -41,17 +43,22 @@ export default function App() {
       setWatchlist(w);
       setNeedLogin(false);
       setLoadedAt(new Date());
+      setCoreError(null);
       latestRef.current = l;
-    } catch {
-      /* 401 已透過事件處理；其他錯誤保留上一筆畫面（fail-visible：顯示最後更新時間） */
+      return true;
+    } catch (e) {
+      // 保留上一筆畫面並說明原因；401 已透過事件改顯示登入提示
+      setCoreError(e instanceof ApiError && e.status === 401 ? null : errorText(e));
+      return false;
     }
   }, []);
 
   const refreshStatus = useCallback(async () => {
     try {
       setStatus(await apiGet<SystemStatus>('/api/system/status'));
-    } catch {
-      /* 同上：401 走事件、其他錯誤保留上一筆 */
+      setStatusError(null);
+    } catch (e) {
+      setStatusError(errorText(e));
     }
   }, []);
 
@@ -62,8 +69,8 @@ export default function App() {
     let timer = 0;
     const tick = async () => {
       if (stopped) return;
-      await Promise.all([refreshCore(), tab === 'system' ? refreshStatus() : Promise.resolve()]);
-      if (!stopped) timer = window.setTimeout(tick, pollDelayMs(latestRef.current?.generated_at));
+      const [ok] = await Promise.all([refreshCore(), tab === 'system' ? refreshStatus() : Promise.resolve()]);
+      if (!stopped) timer = window.setTimeout(tick, pollDelayMs(latestRef.current?.generated_at, !ok));
     };
     void tick();
     return () => { stopped = true; window.clearTimeout(timer); };
@@ -141,6 +148,14 @@ export default function App() {
           {config?.auth_mode === 'google' && !config.google_client_id && '（管理者尚未設定 Google Client ID）'}
         </div>
       )}
+      {coreError && !needLogin && (
+        <div className="banner warn" role="alert">
+          更新失敗：{coreError}。
+          {latest ? `畫面仍是 ${fmtDateTime(latest.generated_at)} 的資料，` : '目前沒有資料可顯示，'}
+          每 60 秒自動重試。{' '}
+          <button className="ghost" onClick={() => void refreshCore()}>立即重試</button>
+        </div>
+      )}
       {latest?.empty && (
         <div className="banner info">{latest.reason ?? '尚無快照資料。'}</div>
       )}
@@ -163,9 +178,9 @@ export default function App() {
                 onBack={() => setTab('watchlist')} />
             )}
             {tab === 'market' && <MarketPage />}
-            {tab === 'alerts' && <AlertsPage watchlist={watchlist} events={alertEvents} />}
+            {tab === 'alerts' && <AlertsPage watchlist={watchlist} events={alerts.events} eventsError={alerts.error} />}
             {tab === 'model' && <ModelPage watchlist={watchlist} />}
-            {tab === 'system' && <SystemPage status={status} />}
+            {tab === 'system' && <SystemPage status={status} error={statusError} onRetry={() => void refreshStatus()} />}
           </ErrorBoundary>
         </Suspense>
       </main>
