@@ -4,9 +4,9 @@
 - 加權指數日 K：MI_5MINS_HIST（月）＋FMTQIK（月成交值）→ market/taiex（累積，
   每日只需當月＋缺漏的前月，2–4 個請求）。
 - 32 類股當日收盤＋成交值：MI_INDEX type=IND＋BFIAMU → market/sectors（當日一筆；
-  週末跳過；非交易日記入 no_trade 每次只查一次）。
-- 類股龍頭：STOCK_DAY_ALL（全市場當日收盤，每日 1 個 GET）→ 龍頭 HLC 追加到
-  market/leader_bars（日期取自 row 的 Date——實際交易日；冪等覆蓋、只留最近
+  週末跳過；還沒有當日資料就記錯誤、下次再查，不可記成非交易日）。
+- 類股龍頭：eod 已抓的當日全市場收盤（twse_daily；沒有時退回 STOCK_DAY_ALL，內容是
+  最近出版的交易日，日期取自 row 的 Date）→ 龍頭 HLC 追加到 market/leader_bars（冪等覆蓋、只留最近
   130 日）；地圖 market/leaders 月更（t187ap03_L × STOCK_DAY_ALL 以市值取各類股
   最大者，≥30 類才採用——來源不完整就不覆蓋也不採用，不 fallback 內建名單）。
 - 籌碼：T86 三大法人（假日回「查無資料」→ 最多回看 5 天）、MI_MARGN 融資融券、
@@ -44,7 +44,7 @@ def _ymd(d: dt.date) -> str:
 
 def run_market_update(settings: Settings | None = None, fetch=None, store=None,
                       sleeper=time.sleep, now: dt.datetime | None = None,
-                      log=print) -> dict:
+                      log=print, twse_daily: dict[str, dict] | None = None) -> dict:
     settings = settings or Settings.from_env()
     fetch = fetch or http_get_json
     store = store or build_market_store(settings)
@@ -81,12 +81,11 @@ def run_market_update(settings: Settings | None = None, fetch=None, store=None,
     try:
         sectors = store.load("sectors")
         days = sectors.setdefault("days", {})
-        no_trade = set(sectors.get("no_trade") or [])
         iso = today.isoformat()
         if today.weekday() >= 5:
             out["sector_date"] = max(days) if days else None   # 週末：沿用最近日
-        elif iso in days or iso in no_trade:
-            out["sector_date"] = iso if iso in days else None
+        elif iso in days:
+            out["sector_date"] = iso
         else:
             closes = H.parse_sector_closes(
                 get(f"{TWSE_RWD}/afterTrading/MI_INDEX?date={_ymd(today)}&type=IND&response=json"))
@@ -95,19 +94,20 @@ def run_market_update(settings: Settings | None = None, fetch=None, store=None,
                     get(f"{TWSE_RWD}/afterTrading/BFIAMU?date={_ymd(today)}&response=json"))
                 days[iso] = {s: [c, turn.get(s)] for s, c in closes.items()}
                 out["sector_date"] = iso
+                store.save("sectors", sectors)
             else:
-                no_trade.add(iso)                       # 來源答了：當日無交易
-                sectors["no_trade"] = sorted(no_trade)[-60:]
-            store.save("sectors", sectors)
+                out["errors"].append({"step": "sectors", "error": "當日類股尚未出版（或休市）"})
     except HttpError as e:
         out["errors"].append({"step": "sectors", "status": e.status, "error": str(e)})
 
     # --- 類股龍頭（每日 HLC 追加；地圖月更）——週末無新資料，跳過 ---
     if today.weekday() < 5:
         try:
-            quotes = get(f"{OPENAPI}/exchangeReport/STOCK_DAY_ALL")
             leaders = store.load("leaders")
-            if leaders.get("month") != f"{today:%Y-%m}":
+            need_map = leaders.get("month") != f"{today:%Y-%m}"
+            quotes = (get(f"{OPENAPI}/exchangeReport/STOCK_DAY_ALL")
+                      if need_map or not twse_daily else None)
+            if need_map:
                 companies = get(f"{OPENAPI}/opendata/t187ap03_L")
                 m = H.leaders_from_openapi(companies, quotes)
                 if len(m) >= len(H.SECTOR_CODES) - 2:
@@ -119,7 +119,12 @@ def run_market_update(settings: Settings | None = None, fetch=None, store=None,
                     out["errors"].append({"step": "leaders", "error":
                                           f"地圖不完整（{len(m)}/{len(H.SECTOR_CODES)} 類），不採用"})
             if leaders.get("map"):
-                day_iso, hlc = leader_hlc_from_stock_day_all(quotes)
+                if twse_daily:
+                    day_iso = today.isoformat()
+                    hlc = {c: [b["high"], b["low"], b["close"]] for c, b in twse_daily.items()
+                           if None not in (b["high"], b["low"], b["close"])}
+                else:
+                    day_iso, hlc = leader_hlc_from_stock_day_all(quotes)
                 if day_iso:
                     bars_doc = store.load("leader_bars")
                     for sec, lead in leaders["map"].items():

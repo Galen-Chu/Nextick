@@ -227,6 +227,28 @@ class TestMarketUpdate:
         assert not any("type=IND" in u for u in f.calls)   # 週末不打類股端點
         assert not any("STOCK_DAY_ALL" in u for u in f.calls)  # 也不打龍頭端點
 
+    def test_unpublished_sector_day_is_retried(self, settings):
+        """當日類股還沒出版 → 記錯誤；不可記成非交易日，之後重跑要補得回來。"""
+        store = LocalMarketStore(settings.data_dir / "market")
+        store.save("sectors", {"days": {}, "no_trade": ["2026-12-18"]})   # 舊版誤記的
+        early = {**default_mapping(), "type=IND": {"stat": "很抱歉，沒有符合條件的資料!"}}
+        kw = dict(settings=settings, store=store, sleeper=lambda _s: None, now=NOW, log=lambda *_: None)
+        out = run_market_update(fetch=fake_fetch(early), **kw)
+        assert out["sector_date"] is None and any(e["step"] == "sectors" for e in out["errors"])
+        assert run_market_update(fetch=fake_fetch(default_mapping()), **kw)["sector_date"] == "2026-12-18"
+
+    def test_leader_bars_use_todays_closing(self, settings):
+        """eod 已有當日全市場收盤 → 直接用，不再抓只到前一交易日的 STOCK_DAY_ALL。"""
+        store = LocalMarketStore(settings.data_dir / "market")
+        store.save("leaders", {"month": "2026-12", "map": {"水泥": {"code": "90000"}}})
+        f = fake_fetch(default_mapping())
+        daily = {"90000": {"high": 112.0, "low": 92.0, "close": 102.0}}
+        out = run_market_update(settings=settings, fetch=f, store=store, sleeper=lambda _s: None,
+                                now=NOW, log=lambda *_: None, twse_daily=daily)
+        assert out["leader_bar_date"] == "2026-12-18"
+        assert store.load("leader_bars")["水泥"]["2026-12-18"] == [112.0, 92.0, 102.0]
+        assert not any("STOCK_DAY_ALL" in u for u in f.calls)
+
     def test_leaders_map_monthly_refresh(self, settings):
         """地圖當月已建 → 不重抓 t187ap03_L，只追加每日 HLC。"""
         store = LocalMarketStore(settings.data_dir / "market")

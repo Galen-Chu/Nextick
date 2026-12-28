@@ -113,8 +113,9 @@ NexTick 是**獨立專案**（repo：[Galen-Chu/Nextick](https://github.com/Gale
 
 | 來源 | 端點 | 用途 |
 | --- | --- | --- |
-| 證交所 OpenAPI | `https://openapi.twse.com.tw/v1/exchangeReport/STOCK_DAY_ALL`（實測 1,396 筆） | 上市每日收盤、代號核對、類股龍頭每日 HLC（大盤頁） |
-| 櫃買 OpenAPI | `https://www.tpex.org.tw/openapi/v1/tpex_mainboard_quotes`（實測 1,023 筆） | 上櫃每日收盤、代號核對 |
+| 證交所網站 JSON | `https://www.twse.com.tw/rwd/zh/afterTrading/MI_INDEX?date=YYYYMMDD&type=ALLBUT0999&response=json`（2026-12-28 實測 1,406 筆） | 上市當日收盤、代號核對、類股龍頭每日 HLC |
+| 證交所 OpenAPI | `…/v1/exchangeReport/STOCK_DAY_ALL`（最近出版日，非當日） | 類股龍頭地圖（月更） |
+| 櫃買網站 JSON | `https://www.tpex.org.tw/www/zh-tw/afterTrading/dailyQuotes?date=YYYY/MM/DD&type=EW&response=json`（2026-12-28 實測 13,797 筆含權證；2 MB，以 gzip 傳輸 0.36 MB） | 上櫃當日收盤、代號核對 |
 | 證交所 OpenAPI | `…/v1/exchangeReport/BWIBBU_ALL`（2026-12-18 實測 1,087 筆） | 上市估值（FR-13） |
 | 櫃買 OpenAPI | `…/openapi/v1/tpex_mainboard_peratio_analysis`（2026-12-18 實測 896 筆） | 上櫃估值（FR-13） |
 | 證交所 OpenAPI | `…/v1/opendata/t187ap03_L`（2026-12-18 實測 1,099 筆） | 上市公司基本資料：類股龍頭地圖（月更，市值最大者） |
@@ -159,7 +160,7 @@ NexTick 是**獨立專案**（repo：[Galen-Chu/Nextick](https://github.com/Gale
 
 ```
 Cloud Scheduler ──(09:00–13:30 每 30 分)──▶ Cloud Run Job: snapshot ──▶ MIS
-                └─(14:40)──────────────────▶ Cloud Run Job: eod ──────▶ 證交所／櫃買 OpenAPI、Gemini
+                └─(16:30)──────────────────▶ Cloud Run Job: eod ──────▶ 證交所／櫃買 OpenAPI、Gemini
                                                     │
                                                     ▼
                                     Firestore（快照、最新狀態、指標、警示、預測）
@@ -249,8 +250,8 @@ Nextick/
    Job 結束碼：`ok`、`skipped_closed` 為 0，其餘非 0（Cloud Run 執行清單顯示失敗，失敗可見）。
 6. 一輪目標 ≤ 120 秒（2026-12-18 由 30 秒放寬：Cloud Run 實測每批十幾秒，見 §10 地雷 8），抓取本身上限 110 秒（§4.1），Job 逾時上限 10 分鐘。
 
-**eod_job（14:40）**（2026-12-18 上線：五個步驟皆完成）
-1. 抓證交所、櫃買 OpenAPI 收盤價，覆蓋 `latest` 的顯示價（`official_close`，§4.3；
+**eod_job（16:30）**（2026-12-18 上線：五個步驟皆完成）
+1. 抓證交所、櫃買指定日期的全市場收盤（§4.4；失敗隔 20 秒重試 ≤2 次，403/429 立即停），覆蓋 `latest` 的顯示價（`official_close`，§4.3；
    `last_trade_price` 不動），追加日 K 到 GCS（`bars/daily/{code}.json`，同日冪等）。
    交易日以「今日有快照」判斷：無 → `skipped_closed`；單一來源失敗 → `partial`
    （該市場不覆蓋、不判失效）；兩來源皆失敗或零筆官方收盤 → `failed`（結束碼非 0）。
@@ -278,11 +279,11 @@ Nextick/
    當日實際取得的子項）餵給 Gemini prompt 與樣板（`domain/report.market_fact_lines`）。
 6. 大盤與籌碼（2026-12-18 實作，`jobs/market_update.py`；§5.7 vendor 複製 TASK-Schedule
    解析器）：加權指數日 K（MI_5MINS_HIST＋FMTQIK，當月＋缺漏前月 2–4 請求）與 32 類股
-   當日（MI_INDEX IND＋BFIAMU；週末跳過、非交易日記 no_trade 只查一次）累積到
+   當日（MI_INDEX IND＋BFIAMU；週末跳過；空表記錯誤、重跑可補，不記成非交易日）累積到
    GCS `market/*.json`；籌碼（T86 三大法人回看 ≤5 天／MI_MARGN 融資融券／TAIFEX 外資
    TX 淨 OI 與 Put-Call 比——**日期取自資料列本身**／MI_INDEX type=ALL 漲跌家數）寫
-   `market/chips.json`（各子項自帶實際資料日期）。類股龍頭（2026-12-18 加入）：每日 1 個
-   `STOCK_DAY_ALL` GET 追加各類股龍頭 HLC 到 `market/leader_bars.json`（週末跳過）；
+   `market/chips.json`（各子項自帶實際資料日期）。類股龍頭（2026-12-18 加入）：以步驟 1 的
+   當日全市場收盤追加各類股龍頭 HLC 到 `market/leader_bars.json`（週末跳過）；
    地圖 `market/leaders.json` 月更（`t187ap03_L` × STOCK_DAY_ALL 市值取最大，**≥30 類才
    採用**——來源不完整就不覆蓋也不採用，不用內建名單 fallback，規則 3）。結尾輸出
    `facts`（taiex/chips 面板）供步驟 5 摘要。全部 best-effort、請求間隔 ≥1 秒，
@@ -420,7 +421,7 @@ TASK-Schedule 同樣是 MIT 授權、同一作者，可以引用其程式碼，�
 | 工作 | cron（時區 Asia/Taipei） | 目標 |
 | --- | --- | --- |
 | `nextick-intraday` | `0,30 9-13 * * 1-5`（09:00 到 13:30，共 10 次） | Cloud Run Job `nextick-snapshot` |
-| `nextick-eod` | `40 14 * * 1-5` | Cloud Run Job `nextick-eod` |
+| `nextick-eod` | `30 16 * * 1-5` | Cloud Run Job `nextick-eod` |
 
 國定假日由 Job 自行判斷休市（§4.2），不需維護假日表。
 
@@ -493,7 +494,7 @@ FR-07 的量比數值需快照史滿 20 交易日後才有（如實顯示未就�
 11. **`warm()` 不可共用長逾時或靜默失敗，且單批 40 檔在尖峰偏慢（2026-12-23／24 實測）**：`Fetcher.warm()` 原本共用批次 timeout（45 秒）且失敗不重試，12/24 兩輪耗掉 32–45 秒、10:00 輪疑無 cookie 致 6 次全 `RemoteDisconnected`；已改專用短逾時 12 秒＋失敗重試 1 次（403/429 立即停）＋失敗記 `mis_warm`。另 12/24 40 檔批次平均 15.5–26.7 秒（含雙逾時），21 檔批次平均僅 6.1 秒，故雲端 Job 改設 `NEXTICK_MIS_BATCH=20,NEXTICK_MIS_TIMEOUT=30`（仍守 ≤40 檔紅線）。
 12. **逐批逾時不等於單輪有上限**：每批 20 檔時共 6 批，每次逾時重試約多 32 秒，三批逾時就可能超過 120 秒；任一輪超過，當天驗收就不通過。因此另設單輪上限 110 秒，把損失限制在該輪（`partial`，每日容許 1 次）。另外 urllib 的 `timeout` 只限單次等待，擋不住緩慢吐資料的回應，所以分段讀取並逐段檢查剩餘時間。
 13. **首頁網址會換，尾批不可太小（2026-12-28 盤中實測）**：舊首頁 `index.jsp` 回 404，過去失敗被靜默略過，直到記錄 `mis_warm` 才發現；改用 `stock/index?lang=zhHant`。另每批 20 檔時第 6 批只有 1 檔，慢的輪次會剛好卡在單輪上限而判 `partial`；改每批 21 檔（21×4＋17＝5 批）。觀察清單檔數變動時要重新確認尾批大小（有測試）。
-14. **盤後 OpenAPI 的檔案不一定是今天的（2026-12-28 發現）**：`STOCK_DAY_ALL` 與 `tpex_mainboard_quotes` 給的是「最近出版的交易日」，每列有民國日期 `Date`。eod_job 原本不看日期，會把前一交易日的收盤存成今天的官方收盤與日 K，狀態仍是 `ok`。12/28 上午實測上市檔 `Last-Modified` 為當日 05:20（台北）、內容為 12/24。14:40 是否已出版當日檔案待實測；若沒有，需另找當日來源或調整執行時間。修正前（12/21 起）存入的日 K 可能錯位，重跑 `backfill_job` 可用官方月表覆蓋。
+14. **盤後 OpenAPI 的檔案不一定是今天的（2026-12-28 發現）**：`STOCK_DAY_ALL` 與 `tpex_mainboard_quotes` 給的是「最近出版的交易日」，每列有民國日期 `Date`。eod_job 原本不看日期，會把前一交易日的收盤存成今天的官方收盤與日 K，狀態仍是 `ok`。12/28 上午實測上市檔 `Last-Modified` 為當日 05:20（台北）、內容為 12/24。14:40 是否已出版當日檔案待實測；若沒有，需另找當日來源或調整執行時間。修正前（12/21 起）存入的日 K 可能錯位，重跑 `backfill_job` 可用官方月表覆蓋。**2026-12-28 14:42 實測證實**：兩者仍是 12/24（證交所檔案於當日 05:20 更新）；指定日期的網站查詢在 14:53 已有當日資料，故改用後者並於 16:30 執行。
 
 15. **延遲報價整筆都是上一筆的，不只價格（2026-12-28 重現）**：開盤第一輪沿用的是前一天的漲跌幅與全日成交量；原本只有價格警示排除，漲跌幅會誤發警示、量比會算出數十倍。凡是用到 `quotes` 的新功能，都要先看 `price_kind`。
 16. **盤後執行 snapshot 會蓋掉官方收盤（2026-12-28 重現）**：部署腳本會試跑一次；已套用當日官方收盤時，snapshot_job 直接回 `skipped_closed`，不抓取也不寫入。
@@ -558,6 +559,7 @@ FR-07 的量比數值需快照史滿 20 交易日後才有（如實顯示未就�
 | 2026-12-28 | 第一批優化修正 | ①eod_job 核對來源資料日期（§5.4、§10 地雷 14）；②需登入的 API 改在執行緒池執行，日 K 平行讀取；③警示門檻拒絕 nan／inf、代號須在觀察清單內；④30 分 K 成交量每日從 0 起算，延遲報價不計量；⑤警示通知移到 App 層，任何分頁都會跳。295 測試全過 |
 | 2026-12-28 | 第二批優化修正 | ①建置與 CI 改用 Node 24；②Python 套件以 `requirements*.lock` 固定版本與雜湊；③前端加入 vitest，CI 另建置部署映像；④讀取失敗顯示原因與重試，請求 60 秒逾時；⑤手機版面（導覽列、數字卡、熱力圖、觀察清單） |
 | 2026-12-28 | 第三批優化修正 | ①延遲報價不觸發漲跌幅警示、不計量比與量能基準；②官方收盤已套用時 snapshot 不再覆寫；③模型視窗與門檻改以交易日計（§6）；④部署映像自動清理、兩個 Job 共用映像（§7）；⑤`/api/latest` 加 `late`，盤中快照遲到時畫面說明（`domain/freshness.py`）；⑥§10 地雷 15–16 |
+| 2026-12-28 | 當日收盤來源 | 實測 14:42 兩個 OpenAPI 仍是 12/24：每日收盤改用指定日期的 `MI_INDEX`／`dailyQuotes`（§4.4、`adapters/daily_quotes.py`），eod 由 14:40 改為 16:30（§8）；尚未出版不可據此判代號失效；類股空表不再記成非交易日；龍頭 HLC 用同一份當日收盤 |
 
 ---
 

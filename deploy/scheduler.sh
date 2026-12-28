@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # 建立或更新 §8 的兩個 Cloud Scheduler 工作（時區 Asia/Taipei）：
 #   nextick-intraday  0,30 9-13 * * 1-5  → Job nextick-snapshot（每日 10 次）
-#   nextick-eod       40 14 * * 1-5       → Job nextick-eod（盤後；已隨階段 2 開發上線）
+#   nextick-eod       30 16 * * 1-5       → Job nextick-eod（盤後；14:40 時官方收盤尚未出版，§10 地雷 14）
 # 在 Cloud Shell 執行：bash deploy/scheduler.sh <GCP_PROJECT_ID> [REGION]
 # 免費額度：每帳單帳戶 3 個工作（§7），此處用 2 個。
 # 可重跑（冪等）：服務帳戶已存在則略過；排程已存在則以 update 套用相同設定，不存在才 create。
@@ -46,7 +46,7 @@ upsert_schedule() {
 }
 
 upsert_schedule nextick-intraday "0,30 9-13 * * 1-5" nextick-snapshot
-upsert_schedule nextick-eod      "40 14 * * 1-5"      nextick-eod
+upsert_schedule nextick-eod      "30 16 * * 1-5"      nextick-eod
 
 echo "✓ 完成。國定假日由 Job 自行判斷休市（§4.2），不需維護假日表。"
 gcloud scheduler jobs list --project "$PROJECT" --location "$REGION" \
