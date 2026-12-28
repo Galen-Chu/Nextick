@@ -39,7 +39,7 @@ class TestApi:
                            watchlist_path=settings.watchlist_path, gcp_project="",
                            auth_mode="google", allowed_emails=("a@b.c",),
                            google_client_id="xxx.apps.googleusercontent.com",
-                           mis_batch=40, mis_pause=1.0, mis_timeout=30, mis_retries=1,
+                           mis_batch=40, mis_pause=1.0, mis_timeout=30, mis_retries=1, mis_budget=110,
                            gcs_bucket="", gemini_key="", gemini_model="gemini-2.5-flash",
                            drive_folder_id="", drive_impersonate="",
                            backfill_months=12, backfill_pause=1.0)
@@ -150,7 +150,7 @@ class TestAuthGate:
                            auth_mode="google", allowed_emails=("a@b.c",),
                            google_client_id="xxx.apps.googleusercontent.com",
                            mis_batch=40, mis_pause=1.0,
-                           mis_timeout=30, mis_retries=1, gcs_bucket="", gemini_key="", gemini_model="gemini-2.5-flash",
+                           mis_timeout=30, mis_retries=1, mis_budget=110, gcs_bucket="", gemini_key="", gemini_model="gemini-2.5-flash",
                            drive_folder_id="", drive_impersonate="",
                            backfill_months=12, backfill_pause=1.0)
         app = create_app(s)
@@ -164,7 +164,7 @@ class TestAuthGate:
                            watchlist_path=settings.watchlist_path, gcp_project="",
                            auth_mode="google", allowed_emails=("a@b.c",),
                            google_client_id="", mis_batch=40, mis_pause=1.0,
-                           mis_timeout=30, mis_retries=1, gcs_bucket="", gemini_key="", gemini_model="gemini-2.5-flash",
+                           mis_timeout=30, mis_retries=1, mis_budget=110, gcs_bucket="", gemini_key="", gemini_model="gemini-2.5-flash",
                            drive_folder_id="", drive_impersonate="",
                            backfill_months=12, backfill_pause=1.0)
         app = create_app(s)

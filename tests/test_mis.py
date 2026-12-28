@@ -1,9 +1,15 @@
 """MIS Adapter 測試：批次參數、403/429 立即停（不重試不規避）、其他錯誤重試一次。"""
+import socket
+import threading
+import time
+import urllib.request
+
 import pytest
 
 from nextick.adapters.base import HttpError, MisBlocked
 from nextick.adapters.mis import (MIS_API, MIS_HOME, WARM_PAUSE, WARM_TIMEOUT,
                                   Fetcher, MisAdapter)
+from nextick.jobs.snapshot_job import has_failed_batch
 from nextick.settings import Settings
 
 
@@ -15,7 +21,7 @@ class StubFetcher:
     def warm(self):
         pass
 
-    def get_json(self, url, referer=None):
+    def get_json(self, url, referer=None, deadline=None):
         self.urls.append(url)
         p = self.payloads.pop(0)
         if isinstance(p, Exception):
@@ -197,3 +203,144 @@ class TestWarm:
         assert exc.value.status == code
         assert len(calls) == 1
         assert sleeps == []
+
+
+class FakeClock:
+    """假時鐘：sleep 與每次請求都推進時間，不真的等待。"""
+
+    def __init__(self):
+        self.t = 0.0
+
+    def __call__(self):
+        return self.t
+
+    def sleep(self, secs):
+        self.t += secs
+
+
+class SlowFetcher:
+    """每次請求依序耗用指定秒數；'timeout' 代表耗滿逾時（受 deadline 限制）後失敗。"""
+
+    def __init__(self, clock, script, timeout=30, warm_secs=1.0):
+        self.clock, self.script, self.timeout, self.warm_secs = clock, list(script), timeout, warm_secs
+        self.calls = 0
+
+    def warm(self):
+        self.clock.t += self.warm_secs
+        return True
+
+    def get_json(self, url, referer=None, deadline=None):
+        self.calls += 1
+        step = self.script.pop(0)
+        left = self.timeout if deadline is None else min(self.timeout, deadline - self.clock.t)
+        if step == "timeout" or step > left:
+            self.clock.t += left
+            raise HttpError(0, "TimeoutError: The read operation timed out")
+        self.clock.t += step
+        return payload([str(self.calls)]), step
+
+
+def slow_round(script, budget=110, warm_secs=1.0):
+    """101 檔、每批 20 → 6 批，跑一輪；回傳 (meta, 耗時, 請求次數)。"""
+    clock = FakeClock()
+    f = SlowFetcher(clock, script, warm_secs=warm_secs)
+    ad = MisAdapter(fetcher=f, batch=20, pause=1.0, sleeper=clock.sleep,
+                    budget=budget, clock=clock)
+    ad.warm()
+    _, meta = ad.fetch_channels([f"tse_{i:04d}.tw" for i in range(101)])
+    return meta, clock.t, f.calls
+
+
+class TestRoundBudget:
+    """單輪時間上限（§10 地雷 12）：任何情況都不超過，超過只犧牲剩餘批次而非整天驗收。"""
+
+    def test_normal_round_unaffected(self):
+        meta, secs, calls = slow_round([6.0] * 6)
+        assert calls == 6 and secs == 43.0
+        assert not has_failed_batch(meta)
+
+    def test_two_timeouts_still_complete(self):
+        meta, secs, calls = slow_round(["timeout", 6.0, "timeout", 6.0, 6.0, 6.0, 6.0, 6.0])
+        assert calls == 8 and secs <= 110
+        assert not has_failed_batch(meta)  # 兩批都重試成功 → ok
+
+    def test_all_timeouts_stop_at_budget(self):
+        meta, secs, calls = slow_round(["timeout"] * 12, warm_secs=25.0)
+        assert secs <= 110
+        assert calls < 12
+        assert [m["size"] for m in meta if m.get("skipped")][-1] == 1  # 最後一批（1 檔）也有紀錄
+        assert has_failed_batch(meta)
+
+    def test_skipped_batches_are_visible_and_partial(self):
+        meta, secs, _ = slow_round(["timeout", 28.0, "timeout", 28.0] + [6.0] * 4)
+        assert secs <= 110
+        skipped = [m for m in meta if m.get("skipped")]
+        assert skipped and all("單輪時間上限" in m["error"] for m in skipped)
+        assert has_failed_batch(meta)
+
+    def test_no_budget_keeps_old_behaviour(self):
+        _, secs, calls = slow_round(["timeout"] * 12, budget=None)
+        assert calls == 12 and secs > 300
+
+    def test_resolve_failure_is_not_unresolved(self):
+        ad, _ = adapter([HttpError(0, "TimeoutError"), HttpError(0, "TimeoutError")])
+        found, unresolved, errors = ad.resolve_markets(["3081"])
+        assert found == {} and unresolved == []  # 失敗 ≠ 查無代號，不可被當成 tse
+        assert errors and errors[0]["step"] == "resolve"
+
+    @pytest.mark.parametrize("raw,expected", [(None, 110), ("90", 90), ("600", 110), ("1", 30)])
+    def test_settings_clamped(self, monkeypatch, raw, expected):
+        if raw is None:
+            monkeypatch.delenv("NEXTICK_MIS_BUDGET", raising=False)
+        else:
+            monkeypatch.setenv("NEXTICK_MIS_BUDGET", raw)
+        assert Settings.from_env().mis_budget == expected
+
+
+class TestDeadlineOnRealSocket:
+    """以本機 socket 驗證 deadline：urllib 的 timeout 只限單次等待，擋不住慢慢吐的回應。"""
+
+    @staticmethod
+    def _serve(chunks, gap):
+        srv = socket.create_server(("127.0.0.1", 0))
+
+        def run():
+            conn, _ = srv.accept()
+            with conn:
+                conn.recv(4096)
+                try:
+                    for c in chunks:
+                        conn.sendall(c)
+                        time.sleep(gap)
+                except OSError:
+                    pass
+        threading.Thread(target=run, daemon=True).start()
+        return srv, f"http://127.0.0.1:{srv.getsockname()[1]}/"
+
+    def _fetch(self, chunks, gap, secs):
+        srv, url = self._serve(chunks, gap)
+        with srv:
+            f = Fetcher(timeout=5)
+            f.opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+            t0 = time.monotonic()
+            try:
+                return f.get_json(url, deadline=t0 + secs)[0], time.monotonic() - t0
+            except HttpError as e:
+                return e, time.monotonic() - t0
+
+    def test_drip_feed_is_cut_at_deadline(self):
+        head = b"HTTP/1.1 200 OK\r\nContent-Length: 1000\r\n\r\n"
+        got, secs = self._fetch([head] + [b" "] * 40, 0.1, 0.6)
+        assert isinstance(got, HttpError) and got.status == 0
+        assert secs < 1.5
+
+    def test_stalled_body_is_cut_at_deadline(self):
+        head = b"HTTP/1.1 200 OK\r\nContent-Length: 1000\r\n\r\n"
+        got, secs = self._fetch([head], 3, 0.6)
+        assert isinstance(got, HttpError) and secs < 1.5
+
+    def test_complete_response_parsed(self):
+        body = b'{"msgArray": []}'
+        head = f"HTTP/1.1 200 OK\r\nContent-Length: {len(body)}\r\n\r\n".encode()
+        got, _ = self._fetch([head, body[:5], body[5:]], 0.05, 3)
+        assert got == {"msgArray": []}
