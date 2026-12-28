@@ -1,8 +1,10 @@
 """MIS Adapter 測試：批次參數、403/429 立即停（不重試不規避）、其他錯誤重試一次。"""
+import re
 import socket
 import threading
 import time
 import urllib.request
+from pathlib import Path
 
 import pytest
 
@@ -118,6 +120,20 @@ class TestTimeout:
             monkeypatch.delenv(k, raising=False)
         s = Settings.from_env()
         assert s.mis_batch == 40 and s.mis_pause == 1.0 and s.mis_retries == 1
+
+
+def test_home_is_not_the_retired_jsp():
+    """舊首頁 index.jsp 於 2026-12-28 實測 404，預熱拿不到 cookie（§10 地雷 13）。"""
+    assert MIS_HOME == "https://mis.twse.com.tw/stock/index?lang=zhHant"
+
+
+def test_deploy_batch_leaves_no_tiny_tail(watchlist):
+    """部署的每批檔數不可讓最後一批只剩零星幾檔——多一次請求卻只換到 1 檔（§10 地雷 13）。"""
+    script = (Path(__file__).resolve().parents[1] / "deploy" / "deploy_jobs.sh").read_text(encoding="utf-8")
+    batch = int(re.search(r"NEXTICK_MIS_BATCH=(\d+)", script).group(1))
+    n = len(watchlist["unique_codes"])
+    assert batch <= 40
+    assert n % batch == 0 or n % batch >= batch // 2
 
 
 class TestWarm:
