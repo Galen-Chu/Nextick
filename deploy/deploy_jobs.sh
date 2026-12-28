@@ -8,6 +8,11 @@ REGION=${2:-asia-east1}
 
 # 日 K 用的 GCS bucket（冪等；asia-east1）
 gsutil mb -l "$REGION" "gs://${PROJECT}-nextick" 2>/dev/null || echo "  bucket 已存在，略過"
+# 執行帳戶要能讀寫日 K；只授予這個 bucket。新專案的預設帳戶沒有此權限，盤後會以 403 中斷（§10 地雷 17）
+COMPUTE_SA="$(gcloud projects describe "$PROJECT" --format 'value(projectNumber)')-compute@developer.gserviceaccount.com"
+gcloud storage buckets add-iam-policy-binding "gs://${PROJECT}-nextick" \
+  --member "serviceAccount:$COMPUTE_SA" --role roles/storage.objectUser >/dev/null
+echo "  已確認執行帳戶可讀寫日 K（roles/storage.objectUser）"
 
 COMMON_ENV="NEXTICK_GCP_PROJECT=$PROJECT,NEXTICK_STORAGE=firestore,NEXTICK_AUTH_MODE=none,NEXTICK_GCS_BUCKET=${PROJECT}-nextick"
 

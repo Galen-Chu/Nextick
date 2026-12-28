@@ -9,6 +9,13 @@ PROJECT=${1:?用法: deploy_service.sh <GCP_PROJECT_ID> [REGION] [ALLOWED_EMAILS
 REGION=${2:-asia-east1}
 EMAILS=${3:?需傳允許登入的 email（逗號分隔）}
 CLIENT_ID=${4:-}
+# 擋下沒換掉的佔位文字（如 "你的email"）：設進去會讓所有人都無法登入
+IFS=',' read -ra EMAIL_LIST <<< "$EMAILS"
+for E in "${EMAIL_LIST[@]}"; do
+  if ! [[ "$E" =~ ^[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+$ ]]; then
+    echo "✗「$E」不是 email，未部署。請換成實際登入用的 email（多個以逗號分隔、不加空格）。" >&2; exit 1
+  fi
+done
 
 echo "→ 啟用必要 API…"
 gcloud services enable run.googleapis.com cloudbuild.googleapis.com \
