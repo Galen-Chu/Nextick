@@ -19,7 +19,7 @@ from nextick.adapters.base import HttpError, MisBlocked
 from nextick.util import chunks
 
 UA = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124 Safari/537"
-MIS_HOME = "https://mis.twse.com.tw/stock/index.jsp"
+MIS_HOME = "https://mis.twse.com.tw/stock/index?lang=zhHant"  # 舊 index.jsp 已 404（2026-12-28 實測）
 MIS_API = "https://mis.twse.com.tw/stock/api/getStockInfo.jsp"
 WARM_TIMEOUT = 12  # 首頁拿 cookie 專用短逾時，避免拖掉整輪 45s（§10 地雷 11）
 WARM_PAUSE = 1.0   # 規則 5：重試間隔 ≥ 1 秒

@@ -69,7 +69,7 @@ NexTick 是**獨立專案**（repo：[Galen-Chu/Nextick](https://github.com/Gale
 
 - **端點**：`GET https://mis.twse.com.tw/stock/api/getStockInfo.jsp`
 - **參數**：`ex_ch=tse_2330.tw|otc_3081.tw|…`（上市 `tse_`、上櫃 `otc_`，以 `|` 串接）、`json=1`、`delay=0`、`_=<毫秒時間戳>`
-- **前置**：先 GET `https://mis.twse.com.tw/stock/index.jsp` 取 cookie（專用短逾時 12 秒、失敗重試 1 次、403/429 立即停，見 §10 地雷 11）；請求帶 `Referer` 為該頁、一般瀏覽器 User-Agent
+- **前置**：先 GET `https://mis.twse.com.tw/stock/index?lang=zhHant` 取 cookie（舊 `index.jsp` 已 404，見 §10 地雷 13）（專用短逾時 12 秒、失敗重試 1 次、403/429 立即停，見 §10 地雷 11）；請求帶 `Referer` 為該頁、一般瀏覽器 User-Agent
 - **節流參數**：批次 40（上限；實務可調小如 20）、批次間隔 1 秒、逾時 30 秒、重試 1 次（逾時 2026-12-18 由 15 秒調為 30 秒，見 §10 地雷 8、11）
 - **單輪上限**：從前置步驟起算 110 秒（`NEXTICK_MIS_BUDGET`，夾 30–110）。時間用完就不再發請求，剩餘批次記為失敗、該輪判 `partial`（見 §10 地雷 12）
 - **上市/上櫃判斷**：新代號第一次出現時，`tse_` 與 `otc_` 都問一次，以回應的 `ex` 欄位為準並存起來
@@ -489,6 +489,7 @@ FR-07 的量比數值需快照史滿 20 交易日後才有（如實顯示未就�
 10. **部署（2026-12-15／16 Cloud Shell 實測）**：新專案的 Compute 預設服務帳戶沒有編輯者角色，需授 `roles/run.builder`（`--source` 建置）與 `roles/datastore.user`（執行期 Firestore）；gcloud 旗標值以 `-` 開頭要寫 `--args=-m,…`；env 值含逗號（多個 email）要用 `^;^` 分隔語法。三者已寫進 `deploy/` 腳本。
 11. **`warm()` 不可共用長逾時或靜默失敗，且單批 40 檔在尖峰偏慢（2026-12-23／24 實測）**：`Fetcher.warm()` 原本共用批次 timeout（45 秒）且失敗不重試，12/24 兩輪耗掉 32–45 秒、10:00 輪疑無 cookie 致 6 次全 `RemoteDisconnected`；已改專用短逾時 12 秒＋失敗重試 1 次（403/429 立即停）＋失敗記 `mis_warm`。另 12/24 40 檔批次平均 15.5–26.7 秒（含雙逾時），21 檔批次平均僅 6.1 秒，故雲端 Job 改設 `NEXTICK_MIS_BATCH=20,NEXTICK_MIS_TIMEOUT=30`（仍守 ≤40 檔紅線）。
 12. **逐批逾時不等於單輪有上限**：每批 20 檔時共 6 批，每次逾時重試約多 32 秒，三批逾時就可能超過 120 秒；任一輪超過，當天驗收就不通過。因此另設單輪上限 110 秒，把損失限制在該輪（`partial`，每日容許 1 次）。另外 urllib 的 `timeout` 只限單次等待，擋不住緩慢吐資料的回應，所以分段讀取並逐段檢查剩餘時間。
+13. **首頁網址會換，尾批不可太小（2026-12-28 盤中實測）**：舊首頁 `index.jsp` 回 404，過去失敗被靜默略過，直到記錄 `mis_warm` 才發現；改用 `stock/index?lang=zhHant`。另每批 20 檔時第 6 批只有 1 檔，慢的輪次會剛好卡在單輪上限而判 `partial`；改每批 21 檔（21×4＋17＝5 批）。觀察清單檔數變動時要重新確認尾批大小（有測試）。
 
 ---
 
@@ -546,6 +547,7 @@ FR-07 的量比數值需快照史滿 20 交易日後才有（如實顯示未就�
 | 2026-12-18 | 階段 4 收尾輪：四項優化（branch `phase4/polish`） | ①大盤 K 線圖：`/api/market?series=1`（`taiex_series`：OHLC＋成交值＋MA20/60 尾端 180 根）＋大盤頁 candles 疊圖（與個股頁同 MA 定義）。②類股龍頭 KD 時機：vendor 複製 `leaders_from_openapi`（twse_history）與 `leader_timing`（analysis.py `_leader_timing` 更名，其餘逐字）；market_update 加 leaders 步驟——`market/leaders.json` 月更（t187ap03_L×STOCK_DAY_ALL 市值最大，**≥30 類才採用、不 fallback 內建名單**）、`market/leader_bars.json` 每日自 STOCK_DAY_ALL 追加（日期取 row 的 Date、冪等、留 130 日；週末跳過）；sectors_panel 每列附 leader.timing。③Gemini 摘要增強：market 步驟提前到 report 之前，facts（大盤漲跌/成交值/廣度/外資投信/TX OI/P/C——只含實得子項）餵 prompt 與樣板（`market_fact_lines`）。④穩健性：前端 ErrorBoundary（lazy chunk 載入失敗→重新載入按鈕）＋API 安全標頭 middleware（nosniff/DENY/Referrer-Policy/CSP frame-ancestors）。t187ap03_L 與 STOCK_DAY_ALL 欄位以實擷釘住（§4.4，fixtures `mkt_t187`/`mkt_stockdayall`）；另修 sectors_panel 單元素值 IndexError 潛在 bug、verify_kit 子程序在 Windows 管線下 cp950 編不了「✗」（補 PYTHONIOENCODING=utf-8）。256 測試全過 |
 | 2026-12-25 | 階段 1 第三次驗收（未通過）與穩定性修正 | `NEXTICK_MIS_TIMEOUT=45,BATCH=40` 兩日實測：12/23 10/10 ok（101/101、max 78.1s、0 blocked → 首次單日 PASS），12/24 6/10 ok（max 199.8s、0 blocked → FAIL；批次耗時 40 檔 avg 15.5–26.7s vs 21 檔 6.1s）。修正三項：① `snapshot_job.has_failed_batch()` 僅在批次重試後仍失敗才判 `partial`，不再把第 2 次重試成功（101/101）誤標 `partial`；② `mis.Fetcher.warm()` 改專用短逾時 12 秒（`WARM_TIMEOUT`）＋失敗重試 1 次（間隔 1 秒；403/429 立即拋 `MisBlocked`）＋失敗記 `mis_warm`，避免單次燒掉 45 秒或靜默無 cookie 引發 `RemoteDisconnected`（§4.1、§10 地雷 11）；③ 補齊 `tests/test_api.py` 兩支日期相依測試的 `now_tpe` 釘住。待於 Cloud Shell 重部署 `nextick-snapshot` 並改設 `NEXTICK_MIS_BATCH=20,NEXTICK_MIS_TIMEOUT=30`（仍守 §4.1 紅線）後再連續 2 個交易日重驗（詳見 `docs/HISTORY.md`）。270 測試全過 |
 | 2026-12-28 | 三項優化 | ①單輪抓取上限 110 秒（§4.1、§5.4、§10 地雷 12），市場別解析失敗不再被當成查無代號；②echarts 5→6.1（修 GHSA-fgmj-fm8m-jvvx）；③`deploy_jobs.sh` 寫入每批 20 檔、逾時 30 秒，PLAN／README 更新現況。待重新部署與重新驗收 |
+| 2026-12-28 | 盤中實測後調整 | MIS 首頁改 `stock/index?lang=zhHant`（舊址 404）；Job 每批 20→21 檔（6 批→5 批）；`deploy_jobs.sh` 盤中不試跑（§4.1、§10 地雷 13） |
 
 ---
 
