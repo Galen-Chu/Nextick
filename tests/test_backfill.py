@@ -142,6 +142,25 @@ class TestRunBackfill:
         assert bars.load("3081") != []                       # 另一來源照常
         assert 20.0 in sleeps                                # 失敗退避 20 秒
 
+    def test_rerun_resumes_and_reports_progress(self, setup, watchlist):
+        """中斷後重跑：已補齊的舊月份不再查，最近兩個月仍重查；每檔印一行進度。"""
+        settings, repo, bars, sleeps = setup
+        bars.append_many("2330", [{"date": f"202609{d:02d}", "close": 1.0} for d in range(1, 16)]
+                         + [{"date": f"202608{d:02d}", "close": 1.0} for d in range(1, 11)]
+                         + [{"date": f"202611{d:02d}", "close": 1.0} for d in range(1, 21)])
+        asked, lines = [], []
+
+        def twse(code, ym):
+            asked.append((code, ym))
+            return parse_twse_month(TWSE_PAYLOAD)
+        run = run_backfill(settings, months=5, twse_fetch=twse, tpex_fetch=fake_fetch(TPEX_PAYLOAD),
+                           repo=repo, bars=bars, sleeper=sleeps.append, now=NOW, log=lines.append)
+        assert run["status"] == "ok"
+        assert [ym for c, ym in asked if c == "2330"] == ["202608", "202610", "202611", "202612"]
+        n = len(watchlist["unique_codes"])
+        assert sum(f"/{n}]" in s for s in lines) == n and any(f"[{n}/{n}]" in s for s in lines)
+        assert len(bars.load("2330")) == 47                 # 原有 45 根保留
+
     def test_no_market_skipped(self, settings, market_map):
         repo = LocalRepo(settings.data_dir)                  # securities 空 → 全部無市場別
         bars = LocalBars(settings.data_dir / "bars")
