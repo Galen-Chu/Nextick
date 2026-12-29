@@ -9,6 +9,7 @@
 - 請求間隔 ≥ NEXTICK_BACKFILL_PAUSE（預設 1.0 秒，夾 ≥0.5）；
 - 失敗退避 20×attempt 秒重試 ≤2，仍失敗 → **停止該來源本輪**（不換手法規避），
   已取得的月份照常落地（冪等，重跑續補）；
+- 每檔完成即寫入並印出進度；重跑時略過已補齊的舊月份（該月已有 ≥15 根），最近兩個月一律重查；
 - 當日列不寫入（今天的官方收盤由 eod_job 擁有，避免盤中執行時抓到未定案值）。
 
 市場別取自 securities（第一次 snapshot/eod 後才有；缺的代號跳過並記錄）。
@@ -22,6 +23,7 @@ import json
 import sys
 import time
 import uuid
+from collections import Counter
 
 from nextick.adapters.base import HttpError
 from nextick.adapters.history_quotes import fetch_tpex_month, fetch_twse_month
@@ -31,6 +33,7 @@ from nextick.util import date_str, now_tpe
 
 RETRIES = 2           # 失敗重試上限（退避 20×attempt 秒）
 BACKOFF_BASE = 20.0
+MONTH_DONE_BARS = 15   # 舊月份已有這麼多根就視為補過（春節等短月份會重查，無妨）
 TREND_GATE_SESSIONS = 65   # §6：趨勢判定所需最少交易日（低於此的代號在摘要列出）
 
 
@@ -87,6 +90,9 @@ def run_backfill(settings: Settings | None = None, months: int | None = None,
            "errors": [], "skipped_no_market": len(no_market)}
     t0 = time.monotonic()
     total_written = 0
+    done = 0
+    total = len(codes) - len(no_market)
+    log(f"  開始回補 {total} 檔 × {months} 個月；可隨時 Ctrl+C，重跑會從未完成處接續")
 
     for source, fetch, members in (
             ("twse", twse_fetch, [c for c in codes if market_of[c] == "tse"]),
@@ -95,11 +101,15 @@ def run_backfill(settings: Settings | None = None, months: int | None = None,
             continue
         stop_reason = None
         per_source = {"codes": len(members), "bars": 0, "months_done": 0}
+        requested = False
         for code in members:
             new_bars: list[dict] = []
-            for i, ym in enumerate(yms):
-                if i:
+            have = Counter(b["date"][:6] for b in bars.load(code))
+            todo = [ym for ym in yms[:-2] if have[ym] < MONTH_DONE_BARS] + yms[-2:]
+            for ym in todo:
+                if requested:
                     sleeper(settings.backfill_pause)
+                requested = True
                 try:
                     rows = _fetch_with_retry(fetch, code, ym, sleeper, log)
                 except HttpError as e:
@@ -115,6 +125,9 @@ def run_backfill(settings: Settings | None = None, months: int | None = None,
                 bars.append_many(code, new_bars)
                 per_source["bars"] += len(new_bars)
                 total_written += len(new_bars)
+            done += 1
+            log(f"  [{done}/{total}] {code}：查 {len(todo)} 個月、寫入 {len(new_bars)} 根"
+                f"（已過 {(time.monotonic() - t0) / 60:.0f} 分）")
         run[source] = per_source
         if stop_reason:
             log(f"  {source} 來源中停（{stop_reason['code']} {stop_reason['ym']}："
