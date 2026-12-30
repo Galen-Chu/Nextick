@@ -14,10 +14,13 @@
 
 市場別取自 securities（第一次 snapshot/eod 後才有；缺的代號跳過並記錄）。
 執行：python -m nextick.jobs.backfill_job（月份數 NEXTICK_BACKFILL_MONTHS，預設 12）。
+只補最近幾天（eod 漏跑時）：加 --days 10。改用 daily_quotes 的當日全市場檔，
+每個平日每市場只要 1 個請求，不必逐檔查月表。
 狀態：ok（無錯誤）／partial（某來源中停）／failed（一筆都沒寫入）。結束碼同 §5.4。
 """
 from __future__ import annotations
 
+import argparse
 import datetime as dt
 import json
 import sys
@@ -25,6 +28,7 @@ import time
 import uuid
 from collections import Counter
 
+from nextick.adapters import daily_quotes
 from nextick.adapters.base import HttpError
 from nextick.adapters.history_quotes import fetch_tpex_month, fetch_twse_month
 from nextick.jobs.snapshot_job import exit_code, load_watchlist
@@ -151,8 +155,65 @@ def run_backfill(settings: Settings | None = None, months: int | None = None,
     return run
 
 
-def main() -> int:
-    return exit_code(run_backfill()["status"])
+def run_recent(days: int, settings: Settings | None = None, twse_day=None, tpex_day=None,
+               repo=None, bars=None, sleeper=time.sleep, now: dt.datetime | None = None,
+               log=print) -> dict:
+    """補最近 days 個日曆天（不含今天）：每個平日每市場一個請求；休市日來源回空表即略過。"""
+    settings = settings or Settings.from_env()
+    now = now or now_tpe()
+    repo = repo or build_repo(settings)
+    bars = bars or build_bars(settings)
+    codes = load_watchlist(settings.watchlist_path)["unique_codes"]
+    dates = [now.date() - dt.timedelta(days=n) for n in range(days, 0, -1)]
+    dates = [f"{d:%Y%m%d}" for d in dates if d.weekday() < 5]
+    today = date_str(now)
+    run = {"run_id": f"{today}-backfill-{uuid.uuid4().hex[:8]}", "kind": "backfill",
+           "date": today, "days": days, "started_at": now.isoformat(), "errors": []}
+    t0 = time.monotonic()
+    new_bars: dict[str, list[dict]] = {}
+    for source, fetch in (("twse", twse_day or daily_quotes.fetch_twse),
+                          ("tpex", tpex_day or daily_quotes.fetch_tpex)):
+        for i, date in enumerate(dates):
+            if i:
+                sleeper(max(settings.backfill_pause, 3.0))
+            try:
+                rows = fetch(date)
+            except HttpError as e:   # adapter 已重試過：停止該來源，已取得的照常寫入
+                run["errors"].append({"step": source, "date": date, "status": e.status, "error": str(e)})
+                log(f"  {source} {date} 失敗 → 停止該來源：{e}")
+                break
+            got = 0
+            for code in codes:
+                b = rows.get(code)
+                if b and b["date"] == date and b["close"] is not None:
+                    new_bars.setdefault(code, []).append(
+                        {k: b[k] for k in ("date", "open", "high", "low", "close", "volume")})
+                    got += 1
+            log(f"  {source} {date}：{got} 檔" + ("（休市或無資料）" if not rows else ""))
+    for code, items in new_bars.items():
+        bars.append_many(code, items)
+    written = sum(len(v) for v in new_bars.values())
+    counts = {c: len(bars.load(c)) for c in codes}
+    below = [c for c in codes if counts[c] < TREND_GATE_SESSIONS]
+    run.update(status="failed" if not written else ("partial" if run["errors"] else "ok"),
+               bars_added=written, codes=len(new_bars), below_trend_gate=len(below),
+               min_bars=min(counts.values()), finished_at=now_tpe().isoformat(),
+               wall_secs=round(time.monotonic() - t0, 2))
+    repo.save_run(run)
+    log("NEX_RUN " + json.dumps({k: run[k] for k in (
+        "run_id", "kind", "status", "bars_added", "codes", "below_trend_gate", "min_bars",
+        "wall_secs")}, ensure_ascii=False))
+    if below:
+        log(f"  歷史不足 {TREND_GATE_SESSIONS} 天、仍需完整回補：{', '.join(below)}")
+    return run
+
+
+def main(argv: list[str] | None = None) -> int:
+    ap = argparse.ArgumentParser(description="歷史日 K 回補")
+    ap.add_argument("--days", type=int, choices=range(1, 32), metavar="1-31",
+                    help="只補最近幾個日曆天（快速；不含今天）")
+    args = ap.parse_args(argv)
+    return exit_code((run_recent(args.days) if args.days else run_backfill())["status"])
 
 
 if __name__ == "__main__":

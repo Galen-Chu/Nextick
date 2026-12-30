@@ -7,7 +7,7 @@ from nextick.adapters.base import HttpError
 from nextick.adapters.history_quotes import (
     TPEX_TRADING_STOCK, TWSE_STOCK_DAY, fetch_tpex_month, fetch_twse_month,
     parse_tpex_month, parse_twse_month, roc_date_to_ymd, ym_to_ce_month_start, ym_to_roc)
-from nextick.jobs.backfill_job import TREND_GATE_SESSIONS, month_starts, run_backfill
+from nextick.jobs.backfill_job import TREND_GATE_SESSIONS, month_starts, run_backfill, run_recent
 from nextick.storage.bars import LocalBars
 from nextick.storage.local_repo import LocalRepo
 from nextick.util import TPE
@@ -179,3 +179,42 @@ class TestRunBackfill:
         # 每檔只有 2 根（<65）→ below 計滿全部有市場別的代號
         assert run["below_trend_gate"] == len(watchlist["unique_codes"])
         assert TREND_GATE_SESSIONS == 65
+
+
+class TestRunRecent:
+    """只補最近幾天：每個平日每市場一個請求（全市場檔）。"""
+
+    def go(self, settings, market_map, days=7, fail=None, holiday=None):
+        repo, bars, asked = LocalRepo(settings.data_dir), LocalBars(settings.data_dir / "bars"), []
+
+        def day(market):
+            def fetch(date):
+                asked.append((market, date))
+                if fail == (market, date):
+                    raise HttpError(525, "x")
+                if date == holiday:
+                    return {}
+                return {c: {"date": date, "name": "x", "open": 1.0, "high": 2.0, "low": 1.0,
+                            "close": None if c == "2412" else 1.5, "volume": 9.0}
+                        for c, m in market_map.items() if m == market}
+            return fetch
+        bars.append_many("2330", [{"date": "20261101", "close": 7.0}])
+        run = run_recent(days, settings, twse_day=day("tse"), tpex_day=day("otc"), repo=repo,
+                         bars=bars, sleeper=lambda _s: None, now=NOW, log=lambda *_: None)
+        return run, bars, asked, repo
+
+    def test_fills_weekdays_except_today_and_holiday(self, settings, market_map):
+        run, bars, asked, repo = self.go(settings, market_map, holiday="20261215")
+        days = ["20261211", "20261214", "20261215", "20261216", "20261217"]   # 12/18＝今天
+        assert asked == [(m, d) for m in ("tse", "otc") for d in days]
+        assert run["status"] == "ok" and run["codes"] == len(market_map) - 1
+        assert [b["date"] for b in bars.load("2330")] == ["20261101", *(d for d in days if d != "20261215")]
+        assert bars.load("2412") == []                      # 無成交價不寫
+        assert set(bars.load("3081")[0]) == {"date", "open", "high", "low", "close", "volume"}
+        assert repo.list_runs(5)[0]["kind"] == "backfill"
+
+    def test_failure_stops_one_source_only(self, settings, market_map):
+        run, bars, asked, _ = self.go(settings, market_map, fail=("tse", "20261214"))
+        assert run["status"] == "partial"
+        assert [d for m, d in asked if m == "tse"] == ["20261211", "20261214"]
+        assert len(bars.load("3081")) == 5 and len(bars.load("2330")) == 2
