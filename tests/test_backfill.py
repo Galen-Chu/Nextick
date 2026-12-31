@@ -8,7 +8,7 @@ from nextick.adapters.history_quotes import (
     TPEX_TRADING_STOCK, TWSE_STOCK_DAY, fetch_tpex_month, fetch_twse_month,
     parse_tpex_month, parse_twse_month, roc_date_to_ymd, ym_to_ce_month_start, ym_to_roc)
 from nextick.jobs.backfill_job import TREND_GATE_SESSIONS, month_starts, run_backfill, run_recent
-from nextick.storage.bars import LocalBars
+from nextick.storage.bars import GcsBars, LocalBars
 from nextick.storage.local_repo import LocalRepo
 from nextick.util import TPE
 
@@ -218,3 +218,41 @@ class TestRunRecent:
         assert run["status"] == "partial"
         assert [d for m, d in asked if m == "tse"] == ["20261211", "20261214"]
         assert len(bars.load("3081")) == 5 and len(bars.load("2330")) == 2
+
+    def test_reads_each_code_once_with_progress_and_skips_unchanged_writes(self, settings, market_map):
+        """正式環境每次讀寫都是一趟網路來回：每檔只讀一次，重跑時內容沒變就不寫。"""
+        _, bars, _, repo = self.go(settings, market_map)
+        loads, lines = [], []
+        orig = bars.load
+        bars.load = lambda code, limit=None: (loads.append(code), orig(code, limit))[1]
+        before = {p.name: p.stat().st_mtime_ns for p in bars.root.iterdir()}
+
+        def day(market):
+            return lambda date: {c: {"date": date, "open": 1.0, "high": 2.0, "low": 1.0,
+                                     "close": None if c == "2412" else 1.5, "volume": 9.0}
+                                 for c, m in market_map.items() if m == market}
+        run = run_recent(7, settings, twse_day=day("tse"), tpex_day=day("otc"), repo=repo,
+                         bars=bars, sleeper=lambda _s: None, now=NOW, log=lines.append)
+        assert sorted(loads) == sorted(market_map)
+        assert {p.name: p.stat().st_mtime_ns for p in bars.root.iterdir()} == before
+        assert run["min_bars"] == 0 and run["status"] == "ok"
+        assert any(f"[{len(market_map)}/{len(market_map)}] 已處理" in x for x in lines)
+
+
+class TestGcsAppendMany:
+    def test_uploads_only_when_changed(self):
+        store, uploads = {}, []
+
+        class Blob:
+            def __init__(self, name): self.name = name
+            def exists(self): return self.name in store
+            def download_as_text(self): return store[self.name]
+            def upload_from_string(self, text, content_type): store[self.name] = text; uploads.append(self.name)
+        bars = GcsBars.__new__(GcsBars)
+        bars._bucket = type("Bucket", (), {"blob": lambda self, name: Blob(name)})()
+        items = [{"date": "20261216", "close": 1.0}, {"date": "20261217", "close": 2.0}]
+        assert bars.append_many("2330", items) == 2
+        assert bars.append_many("2330", items) == 2
+        assert uploads == ["daily/2330.json"]
+        assert bars.append_many("2330", [{"date": "20261217", "close": 3.0}]) == 2
+        assert len(uploads) == 2 and bars.load("2330")[-1]["close"] == 3.0

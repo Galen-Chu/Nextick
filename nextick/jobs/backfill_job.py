@@ -190,10 +190,14 @@ def run_recent(days: int, settings: Settings | None = None, twse_day=None, tpex_
                         {k: b[k] for k in ("date", "open", "high", "low", "close", "volume")})
                     got += 1
             log(f"  {source} {date}：{got} 檔" + ("（休市或無資料）" if not rows else ""))
-    for code, items in new_bars.items():
-        bars.append_many(code, items)
+    log(f"  寫入 {len(codes)} 檔日 K…")
+    counts = {}
+    for i, code in enumerate(codes, start=1):   # 每檔只讀一次；內容沒變就不重寫
+        items = new_bars.get(code)
+        counts[code] = bars.append_many(code, items) if items else len(bars.load(code))
+        if i % 10 == 0 or i == len(codes):
+            log(f"  [{i}/{len(codes)}] 已處理（已過 {time.monotonic() - t0:.0f} 秒）")
     written = sum(len(v) for v in new_bars.values())
-    counts = {c: len(bars.load(c)) for c in codes}
     below = [c for c in codes if counts[c] < TREND_GATE_SESSIONS]
     run.update(status="failed" if not written else ("partial" if run["errors"] else "ok"),
                bars_added=written, codes=len(new_bars), below_trend_gate=len(below),
