@@ -284,7 +284,8 @@ class TestRoundBudget:
         meta, secs, calls = slow_round(["timeout"] * 12, warm_secs=25.0)
         assert secs <= 110
         assert calls < 12
-        assert [m["size"] for m in meta if m.get("skipped")][-1] == 1  # 最後一批（1 檔）也有紀錄
+        assert {m["batch"] for m in meta} == {1, 2, 3, 4, 5, 6}   # 沒發出請求的批次也有紀錄
+        assert any(m.get("skipped") and m["size"] == 1 for m in meta)
         assert has_failed_batch(meta)
 
     def test_skipped_batches_are_visible_and_partial(self):
@@ -294,9 +295,41 @@ class TestRoundBudget:
         assert skipped and all("單輪時間上限" in m["error"] for m in skipped)
         assert has_failed_batch(meta)
 
-    def test_no_budget_keeps_old_behaviour(self):
+    def test_no_budget_retries_every_batch_once(self):
         _, secs, calls = slow_round(["timeout"] * 12, budget=None)
         assert calls == 12 and secs > 300
+
+    def test_retry_runs_after_all_batches(self):
+        """2026-12-30 10:30 型：第一批卡住。先抓完其他批次再重試，延遲的標的最少。"""
+        meta, secs, calls = slow_round(["timeout"] + [5.0] * 6)
+        assert [(m["batch"], m["attempt"]) for m in meta] == [
+            (1, 1), (2, 1), (3, 1), (4, 1), (5, 1), (6, 1), (1, 2)]
+        assert calls == 7 and not has_failed_batch(meta)
+
+    def test_stuck_batches_do_not_starve_others(self):
+        """兩批兩次都卡住：其他批次仍全部取得（舊順序會因時間用完而沒抓）。"""
+        meta, secs, _ = slow_round(["timeout", "timeout", 5.0, 5.0, 5.0, 5.0, "timeout", "timeout"])
+        assert secs <= 110 and has_failed_batch(meta)
+        assert {m["batch"] for m in meta if m["status"] == 200} == {3, 4, 5, 6}
+
+    def test_burst_of_disconnects_waits_before_retry(self):
+        """2026-12-29 13:00 型：整輪 16 秒內全被斷線。隔 45 秒才重試，請求次數不變。"""
+        clock, at = FakeClock(), []
+
+        class Burst(SlowFetcher):
+            def get_json(self, url, referer=None, deadline=None):
+                at.append(self.clock.t)
+                self.clock.t += 0.5
+                if self.clock.t < 40:                       # 故障持續約 40 秒
+                    raise HttpError(0, "RemoteDisconnected")
+                return payload([str(len(at))]), 0.5
+        ad = MisAdapter(fetcher=Burst(clock, []), batch=21, pause=1.0, sleeper=clock.sleep,
+                        budget=110, clock=clock)
+        ad.warm()
+        _, meta = ad.fetch_channels([f"tse_{i:04d}.tw" for i in range(101)])
+        assert len(at) == 10 and at[5] - (at[0] + 0.5) == 45.0
+        assert all(b - a >= 1.0 for a, b in zip(at, at[1:]))
+        assert not has_failed_batch(meta) and clock.t <= 110
 
     def test_resolve_failure_is_not_unresolved(self):
         ad, _ = adapter([HttpError(0, "TimeoutError"), HttpError(0, "TimeoutError")])

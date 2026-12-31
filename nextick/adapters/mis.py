@@ -23,6 +23,8 @@ MIS_HOME = "https://mis.twse.com.tw/stock/index?lang=zhHant"  # 舊 index.jsp �
 MIS_API = "https://mis.twse.com.tw/stock/api/getStockInfo.jsp"
 WARM_TIMEOUT = 12  # 首頁拿 cookie 專用短逾時，避免拖掉整輪 45s（§10 地雷 11）
 WARM_PAUSE = 1.0   # 規則 5：重試間隔 ≥ 1 秒
+RETRY_COOLDOWN = 45.0  # 失敗後隔多久才重試同一批（§10 地雷 18）
+RETRY_RESERVE = 30.0   # 等待時至少留給重試的時間
 MIN_ATTEMPT_SECS = 5  # 單輪剩餘時間低於此值就不再發請求（注定逾時，徒增來源負擔）
 
 
@@ -144,42 +146,51 @@ class MisAdapter:
         data, secs = self.fetcher.get_json(url, referer=MIS_HOME, deadline=self._deadline)
         return (data.get("msgArray") or [], secs, data.get("rtcode"))
 
-    def fetch_channels(self, channels: list[str]) -> tuple[list[dict], list[dict]]:
-        """逐批抓取。回傳 (msgArray 原始項目, 每批 meta)。
+    def _retry_wait(self, failed_at: float) -> float:
+        """距離該批失敗滿 RETRY_COOLDOWN 秒才重試；時間不夠時縮短，留 RETRY_RESERVE 秒給重試。"""
+        now = self._clock()
+        wait = failed_at + RETRY_COOLDOWN - now
+        if self._deadline is not None:
+            wait = min(wait, self._deadline - now - RETRY_RESERVE)
+        return max(wait, self.pause)
 
-        403/429 → MisBlocked（本輪停止）；其他錯誤重試 retries 次後放棄該批。
+    def fetch_channels(self, channels: list[str]) -> tuple[list[dict], list[dict]]:
+        """逐批抓取。回傳 (msgArray 原始項目, 每次嘗試的 meta；batch 為批次序號)。
+
+        403/429 → MisBlocked（本輪停止）；其他錯誤先跳過，**全部批次抓完後**再重試
+        （最多 retries 次）：來源常是一陣一陣地卡住或斷線，立刻重試會落在同一波故障裡。
         單輪時間用完 → 不再發請求，剩餘批次記為失敗（skipped），該輪判 partial、
         未取得的標的沿用上一筆標「延遲」（規則 3）。
         """
         self._start_budget()
         items: list[dict] = []
         meta: list[dict] = []
-        for part in chunks(channels, self.batch):
-            attempt = 0
-            while True:
-                attempt += 1
+        todo = [(bi, part, None) for bi, part in enumerate(chunks(channels, self.batch), start=1)]
+        for attempt in range(1, self.retries + 2):
+            failed = []
+            for bi, part, failed_at in todo:
+                base = {"batch": bi, "size": len(part), "attempt": attempt}
+                if failed_at is not None and not self._out_of_time():
+                    self._sleep(self._retry_wait(failed_at))
                 if self._out_of_time():
-                    meta.append({"size": len(part), "secs": None, "got": 0, "rtcode": None,
-                                 "attempt": attempt, "status": 0, "skipped": True,
+                    meta.append({**base, "secs": None, "got": 0, "rtcode": None,
+                                 "status": 0, "skipped": True,
                                  "error": f"超過單輪時間上限 {self.budget:g} 秒，未發出請求"})
-                    break
+                    continue
                 try:
                     got, secs, rtcode = self._mis_batch(part)
-                    meta.append({"size": len(part), "secs": round(secs, 3), "got": len(got),
-                                 "rtcode": rtcode, "attempt": attempt, "status": 200})
+                    meta.append({**base, "secs": round(secs, 3), "got": len(got),
+                                 "rtcode": rtcode, "status": 200})
                     items.extend(got)
-                    break
                 except HttpError as e:
                     if e.status in (403, 429):
                         raise MisBlocked(e.status) from e
-                    meta.append({"size": len(part), "secs": None, "got": 0, "rtcode": None,
-                                 "attempt": attempt, "status": e.status, "error": str(e)})
-                    if attempt > self.retries:
-                        break
-                    if not self._out_of_time():
-                        self._sleep(self.pause * 2)
-            if not self._out_of_time():
-                self._sleep(self.pause)
+                    meta.append({**base, "secs": None, "got": 0, "rtcode": None,
+                                 "status": e.status, "error": str(e)})
+                    failed.append((bi, part, self._clock()))
+                if attempt == 1 and not self._out_of_time():
+                    self._sleep(self.pause)
+            todo = failed
         return items, meta
 
     def resolve_markets(self, codes: list[str]) -> tuple[dict[str, str], list[str], list[dict]]:
