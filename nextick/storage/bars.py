@@ -17,6 +17,12 @@ def merge_bar(bars: list[dict], bar: dict) -> list[dict]:
     return sorted(out, key=lambda b: b["date"])
 
 
+def merge_bars(bars: list[dict], new_bars: list[dict]) -> list[dict]:
+    for bar in new_bars:
+        bars = merge_bar(bars, bar)
+    return bars
+
+
 class LocalBars:
     def __init__(self, root: Path | str):
         self.root = Path(root) / "daily"
@@ -29,12 +35,13 @@ class LocalBars:
         bars = merge_bar(self.load(code), bar)
         self._path(code).write_text(json.dumps(bars, ensure_ascii=False), encoding="utf-8")
 
-    def append_many(self, code: str, new_bars: list[dict]) -> None:
-        """整批 upsert（回補用）：讀一次、合併全部、寫一次。"""
-        bars = self.load(code)
-        for bar in new_bars:
-            bars = merge_bar(bars, bar)
-        self._path(code).write_text(json.dumps(bars, ensure_ascii=False), encoding="utf-8")
+    def append_many(self, code: str, new_bars: list[dict]) -> int:
+        """整批 upsert（回補用）：讀一次、合併全部、有變動才寫一次。回傳合併後的筆數。"""
+        old = self.load(code)
+        bars = merge_bars(old, new_bars)
+        if bars != old:
+            self._path(code).write_text(json.dumps(bars, ensure_ascii=False), encoding="utf-8")
+        return len(bars)
 
     def load(self, code: str, limit: int | None = None) -> list[dict]:
         p = self._path(code)
@@ -61,13 +68,14 @@ class GcsBars:
         self._blob(code).upload_from_string(
             json.dumps(merge_bar(bars, bar), ensure_ascii=False), content_type="application/json")
 
-    def append_many(self, code: str, new_bars: list[dict]) -> None:
-        """整批 upsert（回補用）：1 次下載＋1 次上傳，取代逐筆讀寫。"""
-        bars = self.load(code)
-        for bar in new_bars:
-            bars = merge_bar(bars, bar)
-        self._blob(code).upload_from_string(
-            json.dumps(bars, ensure_ascii=False), content_type="application/json")
+    def append_many(self, code: str, new_bars: list[dict]) -> int:
+        """整批 upsert（回補用）：1 次下載，內容有變動才上傳 1 次。回傳合併後的筆數。"""
+        old = self.load(code)
+        bars = merge_bars(old, new_bars)
+        if bars != old:
+            self._blob(code).upload_from_string(
+                json.dumps(bars, ensure_ascii=False), content_type="application/json")
+        return len(bars)
 
     def load(self, code: str, limit: int | None = None) -> list[dict]:
         blob = self._blob(code)
