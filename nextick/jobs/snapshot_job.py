@@ -109,9 +109,12 @@ def changed_securities(codes: list[str], items: list[dict], securities: dict[str
 def has_failed_batch(meta: list[dict]) -> bool:
     """任一批重試後仍失敗才回 True；第 1 次失敗但重試成功者不算失敗（§5.4）。
 
-    meta 依批次順序紀錄每次嘗試（attempt=1, 2, ...）；
-    僅當某筆帶 error 且下一筆不是該批的後續重試（attempt 未遞增）時，該批才算最終失敗。
+    meta 紀錄每次嘗試；重試排在所有批次之後，所以用 batch 序號取每批的最後一次結果。
+    沒有 batch 序號時依相鄰順序判斷：帶 error 且下一筆不是後續重試（attempt 未遞增）才算最終失敗。
     """
+    if meta and all("batch" in b for b in meta):
+        last = {b["batch"]: b for b in meta}
+        return any(b.get("error") for b in last.values())
     for i, b in enumerate(meta):
         if not b.get("error"):
             continue

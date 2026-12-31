@@ -2,7 +2,7 @@
 """tools/diagnose.py 的離線測試（Firestore REST 形狀的 fixture）。"""
 from __future__ import annotations
 
-from tools.diagnose import classify, parse_full
+from tools.diagnose import classify, parse_full, timeline
 
 
 def _f(**kw):
@@ -73,3 +73,12 @@ class TestClassify:
         assert classify("RemoteDisconnected('Server disconnected')") == "連線重置"
         assert classify("HTTP Error 503") == "HTTP 5xx"
         assert classify("something odd") == "其他"
+
+
+def test_timeline_shows_order_retries_and_seconds():
+    old = [{"secs": 5.12, "error": "", "attempt": 1}, {"secs": None, "error": "TimeoutError", "attempt": 1},
+           {"secs": None, "error": "TimeoutError", "attempt": 2}]
+    assert timeline(old) == "5.1s　Timeout　重Timeout"
+    new = [{"secs": None, "error": "RemoteDisconnected", "attempt": 1, "batch": 1},
+           {"secs": 4, "error": "", "attempt": 2, "batch": 1}]
+    assert timeline(new) == "#1:連線重置　#1重:4.0s"

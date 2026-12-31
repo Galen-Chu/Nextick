@@ -65,6 +65,9 @@ def parse_full(fields: dict) -> dict | None:
             "n": _scalar(bf.get("size") or bf.get("n") or {}),
             "status": _scalar(bf.get("status") or {}) or "",
             "error": _scalar(bf.get("error") or {}) or "",
+            "secs": _scalar(bf.get("secs") or {}),
+            "batch": _scalar(bf.get("batch") or {}),
+            "attempt": _scalar(bf.get("attempt") or {}),
         })
     errors = [_scalar(e.get("mapValue", {}).get("fields", {}).get("error") or {}) or ""
               for e in _array(fields.get("errors") or {})]
@@ -77,6 +80,16 @@ def parse_full(fields: dict) -> dict | None:
         "batches": batches,
         "errors": errors,
     }
+
+
+def timeline(batches: list[dict]) -> str:
+    """各次請求的耗時，依發出順序；失敗標錯誤類型，重試加「重」，新版另標批次序號。"""
+    out = []
+    for b in batches:
+        what = f'{b["secs"]:.1f}s' if isinstance(b.get("secs"), (int, float)) else classify(b["error"])
+        tag = f'#{b["batch"]}' if b.get("batch") else ""
+        out.append(f'{tag}{"重" if (b.get("attempt") or 1) > 1 else ""}{":" if tag else ""}{what}')
+    return "　".join(out)
 
 
 def fetch(project: str, limit: int = 300) -> list[dict]:
@@ -125,6 +138,7 @@ def main(argv: list[str] | None = None) -> int:
             continue
         wall = f'{r["wall_secs"]:.1f}s' if isinstance(r["wall_secs"], (int, float)) else "-"
         print(f'\n{r["date"]} {r["slot"]} {r["status"]}（wall {wall}）')
+        print(f'  各次請求：{timeline(r["batches"])}')
         bad = [b for b in r["batches"] if b.get("error")]
         if not bad and r["status"] != "ok":
             print("  （無批次錯誤紀錄——看 errors 欄位或 Cloud Run log）")
